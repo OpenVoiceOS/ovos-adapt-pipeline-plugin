@@ -20,9 +20,9 @@ def context(session_id=None):
     return ctx
 
 
-def register(pipeline):
+def register(pipeline, intent_name="play_music"):
     pipeline.bus.emit(Message(SpecMessage.INTENT_REGISTER_KEYWORD, {
-        "skill_id": SKILL, "intent_name": "play_music", "lang": "en-US",
+        "skill_id": SKILL, "intent_name": intent_name, "lang": "en-US",
         "required": [{"name": "Play", "samples": ["play music"]}],
         "optional": [], "one_of": [], "excluded": []}, context()))
 
@@ -33,10 +33,15 @@ def toggle(pipeline, topic, session_id=None):
         context(session_id)))
 
 
-def matches(pipeline, session_id=None):
+def matched_intent(pipeline, session_id=None):
     message = Message("recognizer_loop:utterance",
                       {"utterances": ["play music"]}, context(session_id))
-    return pipeline.match_high(["play music"], "en-US", message) is not None
+    match = pipeline.match_high(["play music"], "en-US", message)
+    return match and match.match_type
+
+
+def matches(pipeline, session_id=None):
+    return matched_intent(pipeline, session_id) is not None
 
 
 @pytest.fixture(autouse=True)
@@ -86,6 +91,16 @@ def test_disable_applies_to_an_utterance_that_matched_before(pipeline):
     assert matches(pipeline)
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     assert not matches(pipeline)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disabled_intent_does_not_hide_the_next_best_intent(pipeline):
+    """The disabled intent leaves the candidates, so an equal one can win."""
+    register(pipeline, "resume_music")
+    assert matched_intent(pipeline) == LABEL
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    assert matched_intent(pipeline) == f"{SKILL}:resume_music"
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError,
