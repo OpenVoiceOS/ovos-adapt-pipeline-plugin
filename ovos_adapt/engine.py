@@ -114,7 +114,7 @@ class IntentDeterminationEngine(object):
              } for c in context
         ]
         for intent in self.intent_parsers:
-            if intent.name in excluded_intents:
+            if getattr(intent, "name", None) in excluded_intents:
                 continue
             i, tags = intent.validate_with_tags(parse_result.get('tags') + context_as_entities, parse_result.get('confidence'))
             if not best_intent or (i and i.get('confidence') > best_intent.get('confidence')):

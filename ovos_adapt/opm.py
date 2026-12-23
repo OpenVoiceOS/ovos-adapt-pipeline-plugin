@@ -535,9 +535,12 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
 
         A deregistration resets the state (OVOS-INTENT-4 §8.1).
         """
-        self._disabled_intents -= {(session_id, label)
-                                   for session_id, label in self._disabled_intents.copy()
-                                   if removed(label)}
+        # the lock pairs with handle_spec_disable_intent: a disable cannot add
+        # a label between the removal of its registration and this cleanup
+        with self.lock:
+            self._disabled_intents = {(session_id, label)
+                                      for session_id, label in self._disabled_intents
+                                      if not removed(label)}
 
     @_invalidates_match_cache
     def register_vocabulary(self, entity_value: str, entity_type: str,
@@ -1055,9 +1058,11 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
         if not skill_id or not intent_name:
             return
         label = self._spec_intent_name(skill_id, intent_name)
-        if label not in self._intent_keywords:
-            return  # not registered: a no-op (§8.5)
-        self._disabled_intents.add((SessionManager.get(message).session_id, label))
+        session_id = SessionManager.get(message).session_id
+        with self.lock:
+            # §8.5: a disable of an intent that is not registered is a no-op
+            if label in self._intent_keywords:
+                self._disabled_intents.add((session_id, label))
 
     @_invalidates_match_cache
     def handle_spec_enable_intent(self, message):
@@ -1071,7 +1076,9 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
         if not skill_id or not intent_name:
             return
         label = self._spec_intent_name(skill_id, intent_name)
-        self._disabled_intents.discard((SessionManager.get(message).session_id, label))
+        session_id = SessionManager.get(message).session_id
+        with self.lock:
+            self._disabled_intents.discard((session_id, label))
 
 
 def _domain_from_intent_name(intent_name: str) -> str:
