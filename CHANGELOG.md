@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.10a1](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.10a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.9a1...1.6.10a1)
+
+**Merged pull requests:**
+
+- fix: shutdown\(\) removes the bus handlers of the pipeline [\#94](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/pull/94) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.6.9a1](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.9a1) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.8a2...1.6.9a1)
