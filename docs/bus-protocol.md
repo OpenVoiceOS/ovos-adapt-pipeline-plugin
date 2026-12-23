@@ -7,7 +7,8 @@ framework, debugging, or integrating a non-standard skill.
 
 ## Registration messages (skill → plugin)
 
-The plugin listens for four messages:
+A skill can use the four messages below, or the topics of the
+[INTENT-4 specification](https://github.com/OpenVoiceOS/architecture/blob/dev/intent-4.md).
 
 ### `register_vocab`
 
@@ -40,6 +41,33 @@ Removes a single intent. `message.data['intent_name']`, the intent's name.
 Removes every intent and vocab item belonging to a skill.
 `message.data['skill_id']`, all intents whose name starts with that prefix are
 dropped. Emitted when a skill unloads.
+
+## Disable and enable an intent
+
+`ovos.intent.disable` stops an intent from matching and keeps its registration.
+`ovos.intent.enable` makes it match again. Any component can send them, for
+example an admin tool. `message.data` for both:
+
+| Field | Meaning |
+|---|---|
+| `skill_id` | the skill that owns the intent, not the sender |
+| `intent_name` | the intent's name, without the `skill_id:` prefix |
+
+The session in `message.context` sets the scope:
+
+- **`default` session, or no session**: the intent stops matching in every
+  session.
+- **A named session**, for example the session of a satellite: the intent stops
+  matching in that session only.
+
+An enable cancels only a disable that was sent under the same session. For
+example, an enable under a named session does not cancel a disable under
+`default`.
+
+A second registration of the intent keeps it disabled. A detach clears the
+disabled state, and so does a restart of the plugin. A disable for an intent
+that is not registered has no effect. Both messages apply to every language of
+the intent. The plugin sends no reply.
 
 ## Query messages
 

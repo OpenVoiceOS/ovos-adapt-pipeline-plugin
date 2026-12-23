@@ -87,7 +87,7 @@ class IntentDeterminationEngine(object):
         self._regex_strings = set()
         self.intent_parsers = []
 
-    def __best_intent(self, parse_result, context=[]):
+    def __best_intent(self, parse_result, context=[], excluded_intents=()):
         """
         For the specified parse_result, find the intent parser with the
         highest confidence match.
@@ -95,6 +95,7 @@ class IntentDeterminationEngine(object):
         Args:
             parse_result(list): results used to match the best intent.
             context(list): ?
+            excluded_intents: names of the intent parsers to leave out.
 
         Returns:
             best_intent, best_tags:
@@ -113,6 +114,8 @@ class IntentDeterminationEngine(object):
              } for c in context
         ]
         for intent in self.intent_parsers:
+            if intent.name in excluded_intents:
+                continue
             i, tags = intent.validate_with_tags(parse_result.get('tags') + context_as_entities, parse_result.get('confidence'))
             if not best_intent or (i and i.get('confidence') > best_intent.get('confidence')):
                 best_intent = i
@@ -142,7 +145,8 @@ class IntentDeterminationEngine(object):
         return EntityTagger(self.trie, self.tokenizer,
                      self.regular_expressions_entities)
 
-    def determine_intent(self, utterance, num_results=1, include_tags=False, context_manager=None):
+    def determine_intent(self, utterance, num_results=1, include_tags=False, context_manager=None,
+                         excluded_intents=()):
         """
         Given an utterance, provide a valid intent.
 
@@ -152,6 +156,7 @@ class IntentDeterminationEngine(object):
                 as part of result
             context_manager(list): a context manager to provide context to the utterance
             num_results(int): a maximum number of results to be returned.
+            excluded_intents: names of the intent parsers to leave out.
 
         Returns: A generator that yields dictionaries.
         """
@@ -171,7 +176,7 @@ class IntentDeterminationEngine(object):
             for result in parser.parse(utterance, N=num_results, context=context):
                 # create a context without entities used in result
                 remaining_context = self.__get_unused_context(result, context)
-                best_intent, tags = self.__best_intent(result, remaining_context)
+                best_intent, tags = self.__best_intent(result, remaining_context, excluded_intents)
                 if best_intent and best_intent.get('confidence', 0.0) > 0:
                     if include_tags:
                         best_intent['__tags__'] = tags
@@ -610,7 +615,7 @@ class HierarchicalIntentDeterminationEngine(DomainIntentDeterminationEngine):
         return best_domain
 
     def determine_intent(self, utterance, num_results=1, include_tags=False,
-                         context_manager=None):
+                         context_manager=None, excluded_intents=()):
         """Classify the domain, then yield intents from that domain only.
 
         Args:
@@ -619,6 +624,7 @@ class HierarchicalIntentDeterminationEngine(DomainIntentDeterminationEngine):
             num_results(int): a maximum number of results to be returned.
             include_tags(bool): include the parsed tags as part of result.
             context_manager(list): a context manager to provide context.
+            excluded_intents: names of the intent parsers to leave out.
 
         Returns: A generator that yields dictionaries.
         """
@@ -627,5 +633,6 @@ class HierarchicalIntentDeterminationEngine(DomainIntentDeterminationEngine):
             return
         for intent in self.domains[domain].determine_intent(
                 utterance=utterance, num_results=num_results,
-                include_tags=include_tags, context_manager=context_manager):
+                include_tags=include_tags, context_manager=context_manager,
+                excluded_intents=excluded_intents):
             yield intent

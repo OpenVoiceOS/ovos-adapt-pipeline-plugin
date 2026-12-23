@@ -61,8 +61,6 @@ def pipeline(request):
     pipeline.shutdown()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disable_on_default_session_is_device_wide(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     assert not matches(pipeline)
@@ -73,8 +71,6 @@ def test_disable_on_default_session_is_device_wide(pipeline):
     assert matches(pipeline, "sat-1")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disable_on_named_session_stays_in_that_session(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE, "sat-1")
     assert not matches(pipeline, "sat-1")
@@ -85,16 +81,12 @@ def test_disable_on_named_session_stays_in_that_session(pipeline):
     assert matches(pipeline, "sat-1")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disable_applies_to_an_utterance_that_matched_before(pipeline):
     assert matches(pipeline)
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     assert not matches(pipeline)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disabled_intent_does_not_hide_the_next_best_intent(pipeline):
     """The disabled intent leaves the candidates, so an equal one can win."""
     register(pipeline, "resume_music")
@@ -103,23 +95,17 @@ def test_disabled_intent_does_not_hide_the_next_best_intent(pipeline):
     assert matched_intent(pipeline) == f"{SKILL}:resume_music"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_enable_on_named_session_keeps_the_default_disable(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     toggle(pipeline, SpecMessage.INTENT_ENABLE, "sat-1")
     assert not matches(pipeline, "sat-1")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disable_leaves_the_session_field_alone(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     assert not SessionManager.default_session.blacklisted_intents
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_enable_does_not_lift_a_session_blacklist(pipeline):
     SessionManager.default_session.blacklisted_intents = [LABEL]
     toggle(pipeline, SpecMessage.INTENT_ENABLE)
@@ -127,8 +113,6 @@ def test_enable_does_not_lift_a_session_blacklist(pipeline):
     assert not matches(pipeline)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disable_of_an_unregistered_intent_is_a_noop(pipeline):
     pipeline.detach_skill(SKILL)
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
@@ -142,8 +126,6 @@ def test_registration_keeps_the_disable(pipeline):
     assert not matches(pipeline)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 @pytest.mark.parametrize("topic", [SpecMessage.INTENT_DEREGISTER,
                                    SpecMessage.SKILL_DEREGISTER])
 def test_deregistration_resets_the_disable(pipeline, topic):
