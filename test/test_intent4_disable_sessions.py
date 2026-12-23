@@ -1,4 +1,6 @@
 """OVOS-INTENT-4 §8.5: the sessions that ``ovos.intent.disable`` reaches."""
+from threading import Thread
+
 import pytest
 from ovos_bus_client.message import Message
 from ovos_bus_client.session import Session, SessionManager
@@ -101,6 +103,13 @@ def test_enable_on_named_session_keeps_the_default_disable(pipeline):
     assert not matches(pipeline, "sat-1")
 
 
+def test_enable_on_default_session_keeps_the_named_disable(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE, "sat-1")
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
+    assert not matches(pipeline, "sat-1")
+    assert matches(pipeline)
+
+
 def test_disable_leaves_the_session_field_alone(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     assert not SessionManager.default_session.blacklisted_intents
@@ -131,5 +140,36 @@ def test_registration_keeps_the_disable(pipeline):
 def test_deregistration_resets_the_disable(pipeline, topic):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     toggle(pipeline, topic)
+    register(pipeline)
+    assert matches(pipeline)
+
+
+def test_deregistration_keeps_the_disable_of_other_intents(pipeline):
+    register(pipeline, "resume_music")
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    pipeline.detach_intent(f"{SKILL}:resume_music")
+    pipeline.detach_skill("music")
+    assert not matches(pipeline)
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
+    assert matches(pipeline)
+
+
+def test_deregistration_during_a_disable_leaves_no_disabled_state(pipeline):
+    """Bus handlers run concurrently. A deregistration that starts after the
+    disable found the intent must still reset the state (§8.1)."""
+    threads = []
+
+    class Keywords(dict):
+        def __contains__(self, label):
+            found = super().__contains__(label)
+            if not threads:
+                threads.append(Thread(target=pipeline.detach_intent, args=(LABEL,)))
+                threads[0].start()
+                threads[0].join(0.5)
+            return found
+
+    pipeline._intent_keywords = Keywords(pipeline._intent_keywords)
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    threads[0].join(10)
     register(pipeline)
     assert matches(pipeline)
