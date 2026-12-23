@@ -191,15 +191,6 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
         self.conf_med = self.config.get("conf_med") or 0.45
         self.conf_low = self.config.get("conf_low") or 0.25
 
-        self.bus.on('register_vocab', self.handle_register_vocab)
-        self.bus.on('register_intent', self.handle_register_intent)
-        self.bus.on('detach_intent', self.handle_detach_intent)
-        self.bus.on('detach_skill', self.handle_detach_skill)
-
-        self.bus.on('intent.service.adapt.get', self.handle_get_adapt)
-        self.bus.on('intent.service.adapt.manifest.get', self.handle_adapt_manifest)
-        self.bus.on('intent.service.adapt.vocab.manifest.get', self.handle_vocab_manifest)
-
         # OVOS-CONTEXT-1 gate declarations, keyed by adapt intent label
         # (``skill_id:intent_name``): {'requires': [...], 'excludes': [...]}.
         self._context_gates: Dict[str, Dict] = {}
@@ -211,7 +202,8 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
         # candidate keyword before matching.
         self._intent_keywords: Dict[str, Dict] = {}
 
-        self._register_spec_handlers()
+        for topic, handler in self._bus_handlers():
+            self.bus.on(topic, handler)
 
     def update_context(self, intent):
         """Updates context with keyword from the intent.
@@ -686,6 +678,7 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
 
     @_invalidates_match_cache
     def shutdown(self):
+        self._remove_bus_handlers()
         for lang in self.engines:
             # drop_intent_parser takes names, not parser objects
             names = [p.name for p in self.engines[lang].intent_parsers]
@@ -803,30 +796,34 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
     # ------------------------------------------------------------------
     # OVOS-INTENT-4 spec registration topics (consumed alongside legacy)
     # ------------------------------------------------------------------
-    def _register_spec_handlers(self):
-        """Subscribe to the OVOS-INTENT-4 registration topics.
+    def _bus_handlers(self):
+        """The (topic, handler) pairs of this pipeline.
 
-        These run *in addition* to the legacy ``register_vocab`` /
-        ``register_intent`` / ``detach_*`` handlers — un-migrated skills keep
-        working unchanged. The spec consolidates vocab + intent into one
-        ``ovos.intent.register.keyword`` payload (INTENT-4 §5), so this
-        handler builds the adapt IntentBuilder *and* registers the inline
-        vocabularies in a single pass.
+        A skill can use the legacy topics or the OVOS-INTENT-4 topics. The spec
+        puts vocab and intent in one ``ovos.intent.register.keyword`` payload
+        (INTENT-4 §5), so its handler builds the adapt IntentBuilder *and*
+        registers the inline vocabularies in a single pass.
         """
-        self.bus.on(SpecMessage.INTENT_REGISTER_KEYWORD,
-                    self.handle_spec_register_keyword)
-        self.bus.on(SpecMessage.ENTITY_REGISTER,
-                    self.handle_spec_register_entity)
-        self.bus.on(SpecMessage.INTENT_DEREGISTER,
-                    self.handle_spec_deregister_intent)
-        self.bus.on(SpecMessage.ENTITY_DEREGISTER,
-                    self.handle_spec_deregister_entity)
-        self.bus.on(SpecMessage.SKILL_DEREGISTER,
-                    self.handle_spec_deregister_skill)
-        self.bus.on(SpecMessage.INTENT_ENABLE,
-                    self.handle_spec_enable_intent)
-        self.bus.on(SpecMessage.INTENT_DISABLE,
-                    self.handle_spec_disable_intent)
+        return [
+            ('register_vocab', self.handle_register_vocab),
+            ('register_intent', self.handle_register_intent),
+            ('detach_intent', self.handle_detach_intent),
+            ('detach_skill', self.handle_detach_skill),
+            ('intent.service.adapt.get', self.handle_get_adapt),
+            ('intent.service.adapt.manifest.get', self.handle_adapt_manifest),
+            ('intent.service.adapt.vocab.manifest.get', self.handle_vocab_manifest),
+            (SpecMessage.INTENT_REGISTER_KEYWORD, self.handle_spec_register_keyword),
+            (SpecMessage.ENTITY_REGISTER, self.handle_spec_register_entity),
+            (SpecMessage.INTENT_DEREGISTER, self.handle_spec_deregister_intent),
+            (SpecMessage.ENTITY_DEREGISTER, self.handle_spec_deregister_entity),
+            (SpecMessage.SKILL_DEREGISTER, self.handle_spec_deregister_skill),
+            (SpecMessage.INTENT_ENABLE, self.handle_spec_enable_intent),
+            (SpecMessage.INTENT_DISABLE, self.handle_spec_disable_intent),
+        ]
+
+    def _remove_bus_handlers(self):
+        for topic, handler in self._bus_handlers():
+            self.bus.remove(topic, handler)
 
     @staticmethod
     def _spec_entity_type(skill_id: str, name: str) -> str:
@@ -1115,16 +1112,8 @@ class DomainAdaptPipeline(AdaptPipeline):
         # OVOS-CONTEXT-1 §7 injection index (see AdaptPipeline.__init__).
         self._intent_keywords: Dict[str, Dict] = {}
 
-        self.bus.on('register_vocab', self.handle_register_vocab)
-        self.bus.on('register_intent', self.handle_register_intent)
-        self.bus.on('detach_intent', self.handle_detach_intent)
-        self.bus.on('detach_skill', self.handle_detach_skill)
-
-        self.bus.on('intent.service.adapt.get', self.handle_get_adapt)
-        self.bus.on('intent.service.adapt.manifest.get', self.handle_adapt_manifest)
-        self.bus.on('intent.service.adapt.vocab.manifest.get', self.handle_vocab_manifest)
-
-        self._register_spec_handlers()
+        for topic, handler in self._bus_handlers():
+            self.bus.on(topic, handler)
 
     def _resolve_entity_domain(self, lang: str, entity_type: str) -> str:
         """Best-effort lookup of the domain that owns an entity_type.
@@ -1307,6 +1296,7 @@ class DomainAdaptPipeline(AdaptPipeline):
 
     @_invalidates_match_cache
     def shutdown(self):
+        self._remove_bus_handlers()
         with self.lock:
             for lang in self.engines:
                 self.engines[lang].domains = {}
