@@ -54,7 +54,7 @@ the right choice when the trigger words are known and finite.
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11+
 - `ovos-plugin-manager`, `ovos-bus-client`, `ovos-config`, `ovos-utils`,
   `ovos-workshop`
 
