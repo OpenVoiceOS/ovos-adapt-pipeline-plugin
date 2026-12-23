@@ -1,110 +1,89 @@
 # Concepts
+<!-- agent-hint
+covers: entities, intent rules, parses, confidence, and the limits of keyword matching
+source: ovos_adapt/engine.py, ovos_adapt/intent.py, ovos_adapt/entity_tagger.py, ovos_adapt/opm.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/internals.md, docs/writing-intents.md
+-->
 
-This page explains *how* Adapt decides which intent an utterance belongs to.
-No prior knowledge is assumed.
-
-## The problem
-
-A user says *"what's the weather in Tokyo"*. The assistant must decide which
-registered action, which **intent**, that sentence is asking for, and pull
-out the useful values (`Tokyo`). Adapt solves this with keyword matching plus a
-few combination rules.
+This page explains how Adapt decides which intent an utterance belongs to. It
+also lists what Adapt cannot match.
 
 ## Entities
 
-An **entity** is a named value. You register entities by listing their possible
-surface forms and giving each a **type**:
+An **entity** is a word or a phrase with a **type**. You register each form that
+a person can say:
 
 ```text
 type "WeatherKeyword"  ->  "weather", "forecast"
 type "Location"        ->  "Seattle", "San Francisco", "Tokyo"
 ```
 
-When Adapt sees one of those words in an utterance, it **tags** it: the word
-`Tokyo` becomes a tag of type `Location`. Tagging is exact, Adapt only finds
-words you registered. There is no fuzzy matching and no generalisation.
-
-Internally every registered surface form is stored in a **Trie** (a prefix
-tree), so tagging an utterance is fast even with thousands of entities.
+When an utterance holds a registered form, Adapt **tags** it. The word `Tokyo`
+becomes a tag of type `Location`. The match is exact and does not depend on
+letter case. Adapt has no fuzzy match and finds only registered forms and the
+matches of registered regular expressions.
 
 ## Intents
 
-An **intent** is an action, defined as a set of requirements over entity
-*types*. You build one with `IntentBuilder`:
+An **intent** is a rule over entity types. You build it with `IntentBuilder`:
 
 ```python
 from ovos_adapt.intent import IntentBuilder
 
-weather = IntentBuilder("WeatherIntent") \
+weather = IntentBuilder("weather.skill:forecast") \
     .require("WeatherKeyword") \
     .require("Location") \
     .optionally("WeatherType") \
     .build()
 ```
 
-This says: the `WeatherIntent` fires when the utterance contains **both** a
-`WeatherKeyword` tag and a `Location` tag. A `WeatherType` tag is used if
-present but is not required.
-
-The four rules an intent can use:
-
-| Rule | Meaning |
+| Rule | Effect |
 |---|---|
-| `require(type)` | the intent only matches if a tag of this type is present |
-| `optionally(type)` | used if present, ignored if absent, adds confidence |
-| `one_of([types])` | at least one of these types must be present |
-| `exclude(type)` | the intent is rejected if a tag of this type is present |
+| `require(type)` | a tag of this type must be present |
+| `optionally(type)` | Adapt takes the value when the tag is present |
+| `one_of(type, type, ...)` | a tag of at least one of these types must be present |
+| `exclude(type)` | a tag of this type rejects the intent |
 
-An intent that misses any `require` (or `one_of`, or hits an `exclude`) scores
-**zero** and does not fire.
+An intent that fails a rule scores zero and is not returned.
 
-## Cliques: handling overlap
+## Parses
 
-A word can be tagged as more than one type, and two tags can cover overlapping
-parts of the utterance. Adapt cannot use two overlapping tags in the same
-answer, so it expands the tag list into **cliques**, maximal sets of tags that
-do *not* overlap each other. Each clique is one self-consistent reading of the
-utterance. Every intent is then validated against each clique.
+Two tags can cover the same words. One answer cannot use both. Adapt builds
+**parses**: sets of tags that do not overlap. It checks each intent against a
+parse.
 
 ## Confidence
 
-OVOS pipelines work in confidence scores between 0 and 1. Adapt computes an
-intent's confidence from three things:
+Each match has a confidence score. Three things set it:
 
-```text
-confidence = intent_weight / total_tags  x  clique_coverage
-```
+- The part of the utterance that the tags cover, counted in characters.
+- The number of tags that the intent uses.
+- The number of tags in the parse. A tag that the intent does not use lowers
+  the score.
 
-- **intent_weight**, how many of the clique's tags this intent actually used
-  (its required + optional slots). More matched slots → higher weight.
-- **total_tags**, how many tags the clique has in total. Tags the intent did
-  *not* use still divide the score, so an utterance crowded with unrelated
-  keywords **dilutes** every intent.
-- **clique_coverage**, how much of the utterance, character for character, the
-  clique's tags cover. Longer matched keywords cover more and score higher.
+A short keyword in a long sentence gives a low score. [Internals](internals.md)
+gives the formula. The pipeline accepts a score only at or above the threshold
+of the pipeline id. See [Configuration](configuration.md).
 
-The practical consequences:
+## Limits
 
-- An intent that explains *more* of the utterance scores higher.
-- A short keyword buried in a long sentence scores low, most of the sentence
-  is uncovered.
-- Stray keywords from other intents lower everyone's score.
-
-## Confidence tiers
-
-OVOS runs pipeline plugins in three passes, `match_high`, `match_medium`,
-`match_low`. Adapt exposes the same matching at three thresholds
-(`conf_high` 0.65, `conf_med` 0.45, `conf_low` 0.25). A match is only returned
-in a pass if its confidence clears that pass's threshold, so a confident Adapt
-intent is matched before lower-confidence pipeline stages get a turn. See
-[Configuration](configuration.md).
-
-## Next
-
-- [Quickstart](quickstart.md), see all of this run end to end.
-- [Writing intents](writing-intents.md), the full `IntentBuilder` API with
-  worked examples.
-- [Internals](internals.md), the exact tagging, clique, and confidence maths.
+- The words of a phrase such as `turn off` must be adjacent in the utterance.
+  `turn the lights off` does not hold the form `turn off`.
+- The pipeline does not try to match an utterance of 50 words or more.
+- All languages use the same tokenizer, which has English rules for
+  contractions.
+- A keyword with an English contraction, such as `what's` or `don't`, does not
+  match. Register the parts that do not contain the contraction. See
+  [issue #102](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/issues/102).
+- The straight apostrophe `'` and the typographic apostrophe `’` are different
+  characters. Register both forms. See
+  [issue #103](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/issues/103).
+- With many skills, the flat pipeline can return no match for an utterance that
+  has extra words. See
+  [issue #65](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/issues/65).
 
 ---
+
 [Home](index.md) · [Quickstart →](quickstart.md)
