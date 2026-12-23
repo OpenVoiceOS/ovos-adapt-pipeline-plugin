@@ -1,0 +1,138 @@
+"""OVOS-INTENT-4 §8.5: the sessions that ``ovos.intent.disable`` reaches."""
+import pytest
+from ovos_bus_client.message import Message
+from ovos_bus_client.session import Session, SessionManager
+from ovos_spec_tools import SpecMessage
+from ovos_utils.fakebus import FakeBus
+
+from ovos_adapt.opm import (AdaptPipeline, DomainAdaptPipeline,
+                            HierarchicalAdaptPipeline)
+
+SKILL = "music.skill"
+LABEL = f"{SKILL}:play_music"
+
+
+def context(session_id=None):
+    """Message context of the default session, or of a named one."""
+    ctx = {"skill_id": SKILL}
+    if session_id:
+        ctx["session"] = Session(session_id).serialize()
+    return ctx
+
+
+def register(pipeline):
+    pipeline.bus.emit(Message(SpecMessage.INTENT_REGISTER_KEYWORD, {
+        "skill_id": SKILL, "intent_name": "play_music", "lang": "en-US",
+        "required": [{"name": "Play", "samples": ["play music"]}],
+        "optional": [], "one_of": [], "excluded": []}, context()))
+
+
+def toggle(pipeline, topic, session_id=None):
+    pipeline.bus.emit(Message(topic, {
+        "skill_id": SKILL, "intent_name": "play_music", "lang": "en-US"},
+        context(session_id)))
+
+
+def matches(pipeline, session_id=None):
+    message = Message("recognizer_loop:utterance",
+                      {"utterances": ["play music"]}, context(session_id))
+    return pipeline.match_high(["play music"], "en-US", message) is not None
+
+
+@pytest.fixture(autouse=True)
+def clean_default_session():
+    """The default session is one object for the whole process."""
+    SessionManager.default_session.blacklisted_intents = []
+    yield
+    SessionManager.default_session.blacklisted_intents = []
+
+
+@pytest.fixture(params=[AdaptPipeline, DomainAdaptPipeline,
+                        HierarchicalAdaptPipeline])
+def pipeline(request):
+    pipeline = request.param(FakeBus())
+    register(pipeline)
+    yield pipeline
+    pipeline.shutdown()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disable_on_default_session_is_device_wide(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    assert not matches(pipeline)
+    assert not matches(pipeline, "sat-1")
+
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
+    assert matches(pipeline)
+    assert matches(pipeline, "sat-1")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disable_on_named_session_stays_in_that_session(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE, "sat-1")
+    assert not matches(pipeline, "sat-1")
+    assert matches(pipeline, "sat-2")
+    assert matches(pipeline)
+
+    toggle(pipeline, SpecMessage.INTENT_ENABLE, "sat-1")
+    assert matches(pipeline, "sat-1")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disable_applies_to_an_utterance_that_matched_before(pipeline):
+    assert matches(pipeline)
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    assert not matches(pipeline)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_enable_on_named_session_keeps_the_default_disable(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    toggle(pipeline, SpecMessage.INTENT_ENABLE, "sat-1")
+    assert not matches(pipeline, "sat-1")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disable_leaves_the_session_field_alone(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    assert not SessionManager.default_session.blacklisted_intents
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_enable_does_not_lift_a_session_blacklist(pipeline):
+    SessionManager.default_session.blacklisted_intents = [LABEL]
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
+    assert SessionManager.default_session.blacklisted_intents == [LABEL]
+    assert not matches(pipeline)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disable_of_an_unregistered_intent_is_a_noop(pipeline):
+    pipeline.detach_skill(SKILL)
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    register(pipeline)
+    assert matches(pipeline)
+
+
+def test_registration_keeps_the_disable(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    register(pipeline)
+    assert not matches(pipeline)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+@pytest.mark.parametrize("topic", [SpecMessage.INTENT_DEREGISTER,
+                                   SpecMessage.SKILL_DEREGISTER])
+def test_deregistration_resets_the_disable(pipeline, topic):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    toggle(pipeline, topic)
+    register(pipeline)
+    assert matches(pipeline)
