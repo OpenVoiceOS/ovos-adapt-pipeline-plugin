@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.9a1](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.9a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.8a2...1.6.9a1)
+
+**Merged pull requests:**
+
+- fix: drop the unused langcodes dependency [\#93](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/pull/93) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- ci: publish the alpha when a fork pull request is merged [\#92](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/pull/92) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.6.8a2](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.8a2) (2026-12-05)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.8a1...1.6.8a2)
