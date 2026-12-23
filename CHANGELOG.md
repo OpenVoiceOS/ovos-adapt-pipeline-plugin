@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.11a1](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.11a1) (2026-12-23)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.10a1...1.6.11a1)
+
+**Merged pull requests:**
+
+- fix: match a keyword with an apostrophe beside an accented letter [\#100](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/pull/100) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.6.10a1](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.10a1) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.9a1...1.6.10a1)
