@@ -10,7 +10,8 @@ framework, debugging, or integrating a non-standard skill.
 A skill can use the four messages below, or these topics of the
 [INTENT-4 specification](https://github.com/OpenVoiceOS/architecture/blob/dev/intent-4.md):
 `ovos.intent.register.keyword`, `ovos.entity.register`, `ovos.intent.deregister`,
-`ovos.entity.deregister` and `ovos.skill.deregister`.
+`ovos.entity.deregister` and `ovos.skill.deregister`. The plugin also takes
+`ovos.intent.disable` and `ovos.intent.enable` ([below](#disable-and-enable-an-intent)).
 
 ### `register_vocab`
 
@@ -41,9 +42,9 @@ Removes a single intent. `message.data['intent_name']` is the full name,
 
 ### `detach_skill`
 
-Removes every intent and vocab item belonging to a skill.
-`message.data['skill_id']`, all intents whose name starts with that prefix are
-dropped. Emitted when a skill unloads.
+Removes every intent and vocab item belonging to a skill. Emitted when a skill
+unloads. Set `skill_id` in both `message.data` and `message.context`: the plugin
+takes the skill of this message from the context.
 
 ## Disable and enable an intent
 
@@ -65,20 +66,26 @@ local device. A named session belongs to one client, for example a satellite.
 | no session, or `{"session": {"session_id": "default"}}` | in every session, satellites included |
 | `{"session": {"session_id": "kitchen"}}` | in the session `kitchen` only |
 
-`session_id` must be inside `session`. The context `{"session_id": "kitchen"}`
-has no session, so it stops the intent in every session.
+**Skills of `ovos-workshop`:** the plugin cannot keep the scope for them. A
+loaded `ovos-workshop` skill that has an intent with this `intent_name` removes
+it on any disable, also when `skill_id` names another skill. The intent then
+stops in every session, until an enable under any session restores it.
+
+`kitchen` stands for the `session_id` in the context of a message that the
+client sent. It must be inside `session`: the context
+`{"session_id": "kitchen"}` has no session, so it stops the intent in every
+session.
+
+In this example, `bus` is a connected `MessageBusClient`:
 
 ```python
 from ovos_bus_client.message import Message
 
-bus.emit(Message("ovos.intent.disable",
-                 {"skill_id": "music.skill", "intent_name": "play_music"},
-                 {"session": {"session_id": "kitchen"}}))
+data = {"skill_id": "music.skill", "intent_name": "play_music"}
+context = {"session": {"session_id": "kitchen"}}
+bus.emit(Message("ovos.intent.disable", data, context))
+bus.emit(Message("ovos.intent.enable", data, context))
 ```
-
-This scope is the scope in the plugin. A skill of `ovos-workshop` also listens
-for a disable and then removes its own intent, which stops the intent in every
-session.
 
 An enable cancels only a disable that was sent under the same session. For
 example, an enable under `kitchen` does not cancel a disable under `default`.
@@ -86,11 +93,13 @@ example, an enable under `kitchen` does not cancel a disable under `default`.
 - A second registration of the intent keeps it disabled.
 - `detach_intent`, `detach_skill`, `ovos.intent.deregister` and
   `ovos.skill.deregister` clear the disabled state in all sessions. A restart
-  of the plugin does the same, so the sender must send the disable again.
-- A disable for an intent that is not registered has no effect.
+  of the plugin does the same.
+- A disable for an intent that is not registered has no effect. After a
+  restart, send the disable again when the skill has registered its intent.
 - Both messages apply to every language of the intent. The plugin ignores
   `lang`.
-- The plugin sends no reply.
+- The plugin sends no reply. The manifest messages below also list disabled
+  intents.
 
 ## Query messages
 
