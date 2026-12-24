@@ -42,7 +42,7 @@ occurrence counts.
 Most intents need an action keyword and an object keyword. Some action keywords
 are in more than one domain, so the object keyword decides.
 
-## Why the scores are not an accuracy figure
+## Reading the numbers
 
 The corpus has sections that are written to make the engines differ:
 

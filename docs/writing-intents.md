@@ -101,8 +101,9 @@ from a regular expression is in lower case. A regex tag has a confidence of
 
 The engine yields only intents with a confidence above zero. `num_results` is
 the number of parses that the engine checks. With the default of `1`, an intent
-that needs another parse is not found. The pipeline plugin passes `100`. The
-results are not always in order of confidence, so take the maximum.
+that needs another parse is not found. The flat pipeline plugin passes `100`.
+The domain and hierarchical plugins pass `1`. The results are not always in
+order of confidence, so take the maximum.
 
 ## Engine methods
 

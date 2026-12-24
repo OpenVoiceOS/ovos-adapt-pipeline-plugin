@@ -39,16 +39,17 @@ engine for each language. The default OpenVoiceOS pipeline uses it.
 `DomainAdaptPipeline` keeps one engine for each skill, called a **domain**. It
 asks each domain for a match and takes the highest score.
 
-A parse in a domain holds only the tags of that skill. The score formula divides
-by the number of tags, so words of other skills do not lower the score. Each
-domain checks only its first parse.
+A domain holds only the vocabulary of that skill. The score formula divides by
+the number of tags, so vocabulary of other skills does not lower the score. The
+context entities of the session, from all skills, go to every domain and count
+as tags. Each domain checks only its first parse.
 
 ## Hierarchical
 
 `HierarchicalAdaptPipeline` picks one domain first. It counts the characters of
 the utterance that the registered values of each domain cover, and asks only the
 domain with the most. It returns no match when that domain gives none, also when
-another domain could match.
+another domain could match. That domain also checks only its first parse.
 
 The first step has these limits:
 

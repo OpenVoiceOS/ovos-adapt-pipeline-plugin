@@ -21,9 +21,10 @@ type "Location"        ->  "Seattle", "San Francisco", "Tokyo"
 ```
 
 When an utterance holds a registered form, Adapt **tags** it. The word `Tokyo`
-becomes a tag of type `Location`. The match is exact and does not depend on
-letter case. Adapt has no fuzzy match and finds only registered forms and the
-matches of registered regular expressions.
+becomes a tag of type `Location`. By default, the match is exact and does not
+depend on letter case. The pipeline has no fuzzy match. It tags registered forms
+and the matches of registered regular expressions. It also takes values from the
+[intent context](bus-protocol.md#intent-context) of the session.
 
 ## Intents
 
