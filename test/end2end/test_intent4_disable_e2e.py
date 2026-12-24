@@ -51,6 +51,7 @@ def toggle(minicroft, topic, session_id):
 def is_answered(minicroft, device):
     """Send the utterance as ``device``. Is the answer spoken to that device?"""
     session_id = SESSIONS[device]
+    # ovoscope sends this topic from a timer, so it can arrive in the next capture
     capture = CaptureSession(minicroft, ignore_messages=DEFAULT_IGNORED + [
         "recognizer_loop:audio_output_end"])
     capture.capture(Message(
