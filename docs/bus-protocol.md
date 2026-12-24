@@ -1,90 +1,102 @@
 # Bus protocol
+<!-- agent-hint
+covers: registration, control and query messages, intent context, the match result
+source: ovos_adapt/opm.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/configuration.md
+-->
 
-In a full OVOS install the plugin is driven entirely over the messagebus.
-Skills emit registration messages. The plugin matches utterances and emits
-results. This page documents that contract, useful when writing a skill
-framework, debugging, or integrating a non-standard skill.
+This page lists the messages that the plugin reads and sends. Use it to write a
+skill framework or to find why a registration has no effect.
 
-## Registration messages (skill → plugin)
+## Legacy registration
 
-The plugin listens for four messages:
+`register_vocab` and `detach_skill` take the skill id from `context.skill_id`.
 
-### `register_vocab`
+| Legacy topic | Data fields | Effect |
+|---|---|---|
+| `register_vocab` | `entity_value`, `entity_type`, `alias_of`, `lang`; or `regex`, `lang` | adds one word, phrase or regular expression |
+| `register_intent` | `name`, `requires`, `at_least_one`, `optional`, `excludes`, `requires_context`, `excludes_context` | adds an intent in each language |
+| `detach_intent` | `intent_name` | removes one intent |
+| `detach_skill` | none | removes the intents and vocabulary of the skill |
 
-Registers one entity. `message.data`:
+The plugin drops `register_vocab` and `detach_skill` when `context.skill_id` is
+absent. It drops `register_vocab` with no `regex` when `entity_value` or
+`entity_type` is absent.
 
-| Field | Meaning |
-|---|---|
-| `entity_value` | the surface form, e.g. `"Tokyo"` |
-| `entity_type` | the type, e.g. `"Location"` |
-| `regex` | a regex string (instead of `entity_value`/`entity_type`) |
-| `alias_of` | optional canonical form this value resolves to |
-| `lang` | language tag; routed to that language's engine |
+## OVOS-INTENT-4 registration
 
-A plain keyword sends `entity_value` + `entity_type`. A regex entity sends
-`regex` (with a named group). One message registers one entity, so a skill
-emits many.
+The data field `skill_id` names the skill that the message acts on.
+`context.skill_id` names the sender. The two can differ.
 
-### `register_intent`
+| Spec topic | Data fields | Effect |
+|---|---|---|
+| `ovos.intent.register.keyword` | `skill_id`, `intent_name`, `lang`, `required`, `optional`, `one_of`, `excluded`, `requires_context`, `excludes_context` | adds the vocabulary and the intent |
+| `ovos.entity.register` | `skill_id`, `entity_name`, `samples`, `lang` | adds the values of one entity |
+| `ovos.intent.deregister` | `skill_id`, `intent_name` | removes one intent |
+| `ovos.entity.deregister` | `skill_id`, `entity_name` | removes the values of one entity |
+| `ovos.skill.deregister` | `skill_id` | removes the intents and vocabulary of the skill |
+| `ovos.intent.enable` | `skill_id`, `intent_name` | takes the intent out of `blacklisted_intents` of the session |
+| `ovos.intent.disable` | `skill_id`, `intent_name` | adds the intent to `blacklisted_intents` of the session |
 
-Registers a built intent. The data is an intent envelope produced by
-`IntentBuilder(...).build()` and serialised by `ovos_workshop.intents`. The
-plugin reconstructs the parser and adds it to the engine.
+A vocabulary in `required`, `optional`, `one_of` or `excluded` is an object with
+`name` and `samples`. `one_of` is a list of groups.
 
-### `detach_intent`
-
-Removes a single intent. `message.data['intent_name']`, the intent's name.
-
-### `detach_skill`
-
-Removes every intent and vocab item belonging to a skill.
-`message.data['skill_id']`, all intents whose name starts with that prefix are
-dropped. Emitted when a skill unloads.
+The plugin ignores a keyword registration when `skill_id` or `intent_name` is
+absent, or when `required` and `one_of` are both empty. When a `required`
+vocabulary has no `name` or no `samples`, the plugin does not add the intent.
+The `required` vocabularies before that one stay registered.
 
 ## Query messages
 
-### `intent.service.adapt.get`
+| Query topic | Reply topic | Reply data |
+|---|---|---|
+| `intent.service.adapt.get` | `intent.service.adapt.reply` | `intent`: the match data, or `null` |
+| `intent.service.adapt.manifest.get` | `intent.service.adapt.manifest` | `intents`: the registered intents |
+| `intent.service.adapt.vocab.manifest.get` | `intent.service.adapt.vocab.manifest` | `vocab`: the vocabulary registrations |
 
-Ask the plugin to match an utterance directly (debugging / introspection). The
-plugin replies with the best intent or a null match.
+`intent.service.adapt.get` takes `utterance` and `lang`. It applies no
+threshold. A detach does not remove entries from the vocabulary manifest.
 
-### `intent.service.adapt.manifest.get`
+## Intent context
 
-Replies with the list of registered intents.
+The plugin follows OVOS-CONTEXT-1 for the session field `intent_context`.
 
-### `intent.service.adapt.vocab.manifest.get`
+- **Gates.** An intent can declare `requires_context` and `excludes_context`. A
+  plain string names a key of the skill, stored as `<skill_id>:<key>`. An object
+  `{"key": "...", "scope": "shared"}` names a shared key.
+- **Keywords.** A live entry with a text value fills a keyword of the same name.
+  A value in the utterance wins over the context value. The utterance must hold
+  at least one registered word or phrase, or a match of a registered regular
+  expression.
 
-Replies with the list of registered vocabulary.
+## The match result
 
-## Matching flow
+The tier methods return an `IntentHandlerMatch`:
 
-The plugin does not match on `register_*`. Matching is driven by the OVOS
-intent service, which calls the tier methods (`match_high`, `match_medium`,
-`match_low`) as it walks the configured pipeline. Each call:
+- `match_type` is the intent name, `skill_id:intent_name`.
+- `skill_id` is the part before the colon.
+- `utterance` is the text that matched.
+- `match_data` holds `intent_type`, `confidence`, `target`, `utterance`,
+  `__tags__` and one key for each filled slot.
 
-1. takes the incoming utterance(s) for the session language,
-2. skips anything longer than `max_words`,
-3. runs the engine's `determine_intent`,
-4. returns the best result **if** its confidence clears the tier threshold,
-5. on a returned match, feeds the matched entities back into the session
-   context so follow-up utterances can use them.
+A slot key of a skill intent is the entity type, which starts with the skill id.
+In that prefix, `.` and `-` become `_`.
 
-## Result shape
+## Limits
 
-A match is an `IntentHandlerMatch` carrying:
-
-- `match_type`, the intent name (`skill_id:intent_name`)
-- `match_data`, the parsed intent dict: `confidence`, every matched slot keyed
-  by entity type, and `__tags__` (the raw tags, used for context)
-- `skill_id`, the owning skill, taken from the intent-name prefix
-- `utterance`, the utterance that matched
-
-## Sessions and context
-
-Each match updates the `Session` context with the entities it consumed.
-A later utterance can then satisfy a `require`d slot from context instead of
-from its own words, this is how follow-up commands ("...and the bedroom one
-too") resolve. Context is per-session. See [Internals](internals.md).
+- `ovos.intent.deregister` ignores `lang` and removes the intent in all
+  languages. See
+  [issue #73](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/issues/73).
+- The plugin does not apply all the OVOS-INTENT-4 §5.3 checks on a registration.
+  See
+  [issue #74](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/issues/74).
+- In the domain and hierarchical plugins, `ovos.entity.deregister` raises an
+  error and removes nothing.
+- `ovos.intent.disable` can fail to stop a match. See
+  [issue #97](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/issues/97).
 
 ---
+
 [← Pipeline variants](pipelines.md) · [Home](index.md) · [Internals →](internals.md)

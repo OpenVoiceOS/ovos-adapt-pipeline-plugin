@@ -1,150 +1,100 @@
 # Internals
+<!-- agent-hint
+covers: tagging, parses, the confidence formula, context entities, debugging
+source: ovos_adapt/engine.py, ovos_adapt/intent.py, ovos_adapt/parser.py, ovos_adapt/expander.py, ovos_adapt/entity_tagger.py, ovos_adapt/tools/debug/__init__.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/concepts.md, docs/pipelines.md
+-->
 
-This page traces what happens inside `determine_intent`, derives the
-confidence formula from the source, and covers the domain engine and
-context. It is for developers extending the plugin or debugging surprising
-scores.
+This page says what `IntentDeterminationEngine.determine_intent` does with an
+utterance. Read it to change the engine or to explain a score.
 
-## The matching pipeline
+## Stages
 
-`IntentDeterminationEngine.determine_intent(utterance, num_results=1)` runs
-four stages:
+| Stage | Code | Output |
+|---|---|---|
+| 1. Tag | `EntityTagger` | each entity in the utterance |
+| 2. Expand | `BronKerboschExpander` | parses: sets of tags that do not overlap |
+| 3. Check | `Intent.validate_with_tags` | the best intent for each parse |
+| 4. Yield | `determine_intent` | the intents with a confidence above zero |
 
-```text
-utterance
-  1. tag      EntityTagger      -> every entity occurrence in the utterance
-  2. expand   BronKerboschExpander -> non-overlapping tag sets (cliques)
-  3. validate Intent.validate_with_tags -> best intent per clique
-  4. rank     -> highest-confidence intent overall
-```
+## Tagging
 
-### 1. Tagging
+The engine stores each registered form in a prefix tree (`Trie`). The tagger
+splits the utterance into tokens with `EnglishTokenizer` and looks up the tokens
+in the tree. It also runs each regular expression on each run of adjacent
+tokens.
 
-The engine keeps every registered surface form in a **Trie**
-(`ovos_adapt`'s `trie.py`). The `EntityTagger` walks the tokenized
-utterance against the Trie and against any registered regex entities. It
-emits a tag for every match: position, matched text, entity type, and a
-per-entity confidence. One word can produce several tags if it was
-registered under several types.
+The tokenizer knows only ASCII letters. Beside a letter that is not ASCII, the
+tagger also looks up the whole word, so a form such as `l'été` can match.
 
-### 2. Clique expansion
+`register_entity` also adds the name of the entity type to the tree, as type
+`Concept`. It does not do this for an alias. So the type name in an utterance
+makes one more tag.
 
-Tags can overlap in the utterance, and a valid answer cannot use two
-overlapping tags at once. The `BronKerboschExpander` treats "does not
-overlap" as a graph edge and finds **maximal cliques**. Each clique is one
-complete, self-consistent set of non-overlapping tags. Cliques are scored
-and yielded best-first. `num_results` (`N`) caps how many are produced.
+## Parses
 
-The clique score (`score_clique` in `parser.py`) is:
+Tags that overlap cannot be in one parse. The expander searches for maximal sets
+of tags that do not overlap. Within a group of overlapping tags, it puts the set
+with the highest weighted coverage first. `num_results` limits the number of
+parses.
 
-```text
-clique_score = Σ  entity_confidence × len(match) / (len(utterance) + 1)
-```
-
-This is summed over the clique's tags. It measures how much of the
-utterance the clique covers, weighted by each tag's confidence.
-
-### 3. Validation
-
-For each clique, `__best_intent` runs every registered intent's
-`validate_with_tags(tags, clique_confidence)` and keeps the highest scorer.
-
-### 4. Ranking
-
-`determine_intent` yields one best-intent per clique. Callers take the
-global maximum by `confidence`.
-
-## The confidence formula
-
-`Intent.validate_with_tags` (in `ovos_workshop.intents`) computes:
+## Confidence
 
 ```text
-intent_confidence = Σ  tag_confidence   over the intent's used slots
-                    (required + one_of + optional tags it matched)
+parse_confidence  = sum over the tags of the parse of
+                    tag_confidence * length of matched text / length of utterance
 
-total_confidence  = intent_confidence / len(tags)  ×  clique_confidence
+intent_confidence = sum of tag_confidence over the tags that the intent uses
+
+confidence        = intent_confidence / number of tags * parse_confidence
 ```
 
-Here `len(tags)` is **every** tag in the clique, including tags this intent
-did not use. Three forces act on the score:
+`number of tags` counts all tags of the parse. It also counts each context
+entity that is not a tag of the parse.
 
-- **`intent_confidence`** rises with each required or optional slot the
-  intent fills. More matched slots means a higher score.
+A tag of the utterance that the intent does not use raises this number by one.
+It also adds its own term to `parse_confidence`. Compare that term with
+`parse_confidence / number of tags` without the tag. The score goes down when the
+term is smaller, and goes up when the term is larger. An unused context entity
+that is not a tag of the parse adds no matched text, so it lowers the score.
 
-- **`len(tags)`** is a divisor over *all* clique tags. Tags belonging to
-  other intents still divide the score, so unrelated keywords in the
-  utterance **dilute** every intent equally.
-
-- **`clique_confidence`** is the coverage term. Longer matched keywords,
-  and more of the utterance explained, score higher.
-
-A missing `require`d slot, an unmet `one_of`, or a hit `exclude`
-short-circuits to `confidence = 0.0`.
-
-### Worked example
-
-Utterance *"turn off the kitchen lights"*, intent `lights:off` requiring
-`OffKeyword` and `LightKeyword`, optional `RoomKeyword`. The best clique
-tags `turn off` (Off), `kitchen` (Room), `lights` (Light): 3 tags, all used
-by the intent. `intent_confidence` sums all three. `len(tags)` is 3.
-`clique_confidence` reflects that those three tags cover most of the
-sentence. The score is high.
-
-Add an unrelated registered word, say `play`, and a fourth tag appears.
-`lights:off` still uses 3 tags but `len(tags)` is now 4, so its score drops
-even though the command is unchanged. This dilution is the main reason
-scores differ between engine topologies (see below).
-
-## Domain engines
-
-Two engine classes group intents into **domains**, each domain backed by
-its own `IntentDeterminationEngine` (its own Trie, tagger, and parser set).
-Registration takes a `domain=` argument.
-
-**`DomainIntentDeterminationEngine`** scores every domain and the caller
-takes the global argmax. Because each domain tags against only its own
-vocabulary, a domain's cliques carry fewer foreign tags, so the
-`len(tags)` dilution above is smaller than in a single flat engine. On a
-clean single-intent utterance this changes the score but not the winner.
-On utterances carrying several intents' keywords, it can change which
-intent wins.
-
-**`HierarchicalIntentDeterminationEngine`** subclasses the above and keeps
-the same registration API. Its `determine_intent` is two-stage: a
-`classify_domain` keyword-coverage classifier picks a single domain, then
-only that domain's sub-engine is scored. A misrouted domain cannot be
-recovered.
-
-The `DomainAdaptPipeline` and `HierarchicalAdaptPipeline` plugins wrap
-these two engines. See [Pipeline variants](pipelines.md). The
-[engine comparison reference](benchmark.md) measures how the three
-topologies diverge and explains why.
+A missing `require` type, a `one_of` group with no tag, or an `exclude` tag
+gives a confidence of zero.
 
 ## Context
 
-A returned match feeds its matched entities into the `Session` context. On
-the next utterance the tagger seeds the Trie with those context entities
-(weighted by recency), so a `require`d slot can be satisfied from context
-rather than from the utterance's own words. This is how follow-up commands
-resolve. Context is per-session and decays as new entities arrive.
+`determine_intent` accepts a `context_manager`. Its entities count as tags, so a
+`require` type can come from context. `ContextManager` in `ovos_adapt/context.py`
+keeps a stack of frames and gives an older frame a lower confidence.
 
-## Debugging tips
+The pipeline plugin does not use that stack. It builds context entities from
+`session.intent_context`, see [Bus protocol](bus-protocol.md).
 
-- **An intent scores 0** — a required slot has no tag. Confirm the exact
-  surface form is registered (matching is exact) and that multi-word
-  keywords appear contiguously.
+## Debugging
 
-- **The wrong intent wins** — inspect `__tags__` on the result. Usually a
-  competing intent covered more of the utterance, or a stray keyword
-  diluted the right one. Add `require`d slots or an `exclude`.
+- **No match.** A required type has no tag. Compare the utterance with the
+  registered forms.
+- **The wrong intent.** Pass `include_tags=True` and read `__tags__`.
+- **Run the engine alone.** Call `determine_intent` with `num_results=100` and
+  print each result.
 
-- **Confidence lower than expected** — short keyword, long utterance:
-  little is covered. Register longer surface forms or add `optionally`
-  slots.
+For a bug report, `ovos_adapt.tools.debug` writes an engine to a file:
 
-- **Run the engine standalone** — drop the messagebus and call
-  `determine_intent` directly (see [Quickstart](quickstart.md)). Print
-  every yielded result, not just the best, to see the full ranking.
+```python
+from ovos_adapt.engine import IntentDeterminationEngine
+from ovos_adapt.tools import debug
+
+engine = IntentDeterminationEngine()
+# register the vocabulary and the intents here
+
+debug.dump(engine, "engine.pickle")
+```
+
+The file is a Python pickle and holds the registered vocabulary. Read it before
+you share it, and load a pickle only from a source that you trust.
 
 ---
-[← Bus protocol](bus-protocol.md) · [Home](index.md) · [Engine comparison reference →](benchmark.md)
+
+[← Bus protocol](bus-protocol.md) · [Home](index.md) · [Engine comparison →](benchmark.md)
