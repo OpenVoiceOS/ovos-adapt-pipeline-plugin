@@ -202,8 +202,6 @@ def disable_while_storing(pipeline, monkeypatch):
     monkeypatch.undo()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="ovos-adapt-pipeline-plugin#97")
 def test_disable_during_the_registration_is_kept(pipeline, disable_while_storing):
     register(pipeline)
     assert not matches(pipeline)
@@ -227,6 +225,25 @@ def test_failed_second_registration_keeps_the_disable(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     with suppress(TypeError):
         register(pipeline, samples=["play music", 5])
+    assert not matches(pipeline)
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
+    assert matches(pipeline)
+
+
+def test_failed_registration_keeps_the_disable_of_a_parallel_one(pipeline, monkeypatch):
+    """Two languages of one intent register at the same time, and one fails."""
+    store = pipeline.register_vocabulary
+
+    def fail_in_between(*args, **kwargs):
+        monkeypatch.undo()
+        toggle(pipeline, SpecMessage.INTENT_DISABLE)
+        with suppress(TypeError):
+            register(pipeline, samples=[5])
+        store(*args, **kwargs)
+
+    pipeline.detach_skill(SKILL)
+    monkeypatch.setattr(pipeline, "register_vocabulary", fail_in_between)
+    register(pipeline)
     assert not matches(pipeline)
     toggle(pipeline, SpecMessage.INTENT_ENABLE)
     assert matches(pipeline)
