@@ -1,151 +1,128 @@
 # Writing intents
+<!-- agent-hint
+covers: register vocabulary and regex entities, build intents, call the engine
+source: ovos_adapt/engine.py, ovos_adapt/intent.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/concepts.md, docs/bus-protocol.md
+-->
 
-This page is the practical reference for defining vocabulary and intents.
+This page shows how to define vocabulary and intents, and lists the methods of
+the engine.
 
-## Registering vocabulary
-
-Vocabulary is registered on the engine as `(surface_form, entity_type)` pairs.
-Register every form a user might say:
+## A complete example
 
 ```python
-engine.register_entity("lights", "LightKeyword")
-engine.register_entity("light", "LightKeyword")
-engine.register_entity("lamp", "LightKeyword")
+from ovos_adapt.engine import IntentDeterminationEngine
+from ovos_adapt.intent import IntentBuilder
+
+engine = IntentDeterminationEngine()
+
+for word in ["turn on", "switch on"]:
+    engine.register_entity(word, "OnKeyword")
+for word in ["turn off", "switch off"]:
+    engine.register_entity(word, "OffKeyword")
+for word in ["light", "lights", "lamp"]:
+    engine.register_entity(word, "LightKeyword")
+for word in ["kitchen", "bedroom", "hallway"]:
+    engine.register_entity(word, "RoomKeyword")
+
+for name, action in [("lights:on", "OnKeyword"), ("lights:off", "OffKeyword")]:
+    engine.register_intent_parser(
+        IntentBuilder(name)
+        .require(action)
+        .require("LightKeyword")
+        .optionally("RoomKeyword")
+        .build())
+
+intents = engine.determine_intent("switch on the kitchen lights", num_results=100)
+best = max(intents, key=lambda i: i["confidence"], default=None)
+if best:
+    print(best["intent_type"], best.get("RoomKeyword"))
 ```
 
-All three are type `LightKeyword`. An intent that requires `LightKeyword`
-matches if any one of them appears. Matching is exact and case-insensitive.
-Register plurals, contractions, and synonyms explicitly.
+## Vocabulary
 
-### Aliases
+Register each form that a person can say: plurals, synonyms and verb forms.
 
-`alias_of` records that one surface form should be reported as another, useful
-when several spellings should resolve to one canonical value:
+A value can use template syntax. `(a|b)` gives alternatives and `[text]` gives
+an optional part. The engine registers each sentence that the template
+describes.
+
+```python
+engine.register_entity("turn (on|off) the [bright] lights", "LightCommand")
+```
+
+`alias_of` reports one form as another value:
 
 ```python
 engine.register_entity("NYC", "City", alias_of="New York")
 ```
 
-A match on `NYC` reports the value `New York`.
+A `require` or `optionally` slot reports `New York` for the utterance word
+`NYC`. A `one_of` slot does not apply `alias_of`: it reports the matched text in
+lower case.
 
-## Building intents
-
-`IntentBuilder` is a fluent builder. Chain rules, then `build()`:
-
-```python
-from ovos_adapt.intent import IntentBuilder
-
-intent = IntentBuilder("kitchen.lights:turn_off") \
-    .require("OffKeyword") \
-    .require("LightKeyword") \
-    .optionally("RoomKeyword") \
-    .build()
-engine.register_intent_parser(intent)
-```
-
-### `require(entity_type)`
-
-The intent only fires when a tag of this type is present. Missing any required
-type scores the intent **zero**. Use `require` for the words that define the
-command.
-
-### `optionally(entity_type)`
-
-Used when present, ignored when absent. An optional tag that *is* found raises
-the confidence (it explains more of the utterance) but never blocks a match.
-Use it for refinements, a room name, a media genre.
-
-### `one_of([entity_type, ...])`
-
-At least one type from the list must be present. Use it when a command can be
-triggered several equivalent ways:
+## Intents
 
 ```python
-IntentBuilder("media:stop") \
-    .one_of(["StopKeyword", "PauseKeyword", "HaltKeyword"]) \
+media = IntentBuilder("media.skill:stop") \
+    .one_of("StopKeyword", "PauseKeyword") \
     .require("MediaKeyword") \
+    .exclude("QuestionKeyword") \
     .build()
 ```
 
-### `exclude(entity_type)`
+`require` and `optionally` take a second argument, the name of the slot in the
+result. The default is the entity type. Call `one_of` once for each group.
 
-The intent is rejected outright if a tag of this type is present. Use it to
-keep two similar intents apart:
+Name an intent `skill_id:intent_name`. The pipeline reads the skill id from the
+part before the colon.
 
-```python
-# "play music" but NOT "stop music"
-IntentBuilder("media:play") \
-    .require("PlayKeyword") \
-    .require("MediaKeyword") \
-    .exclude("StopKeyword") \
-    .build()
-```
+## Regular expressions
 
-## Regex entities
-
-For values you cannot enumerate, numbers, free text, register a regular
-expression with a named group. The group name becomes the entity type.
+Use a regular expression for a value that you cannot list, such as a number.
+The name of each named group is an entity type.
 
 ```python
 engine.register_regex_entity(r"for (?P<Duration>\d+) minutes")
 ```
 
-A match on *"set a timer for 10 minutes"* produces a `Duration` tag with value
-`10`. Use regex entities for slots, and keep `require`/`optionally` keywords for the
-words that identify the command.
+The utterance `set a timer for 10 minutes` gives a `Duration` tag with the value
+`10`. The engine lowers the case of an utterance before it tags it, so a value
+from a regular expression is in lower case. A regex tag has a confidence of
+`0.5`, and a registered word has `1.0`.
 
-## A complete example
+## The result
 
-```python
-from ovos_adapt.intent import IntentBuilder
-from ovos_adapt.engine import IntentDeterminationEngine
+`determine_intent` yields dictionaries. Each one has `intent_type`,
+`confidence`, `target` and one key for each filled slot. With
+`include_tags=True` it also has `__tags__`.
 
-engine = IntentDeterminationEngine()
+The engine yields only intents with a confidence above zero. `num_results` is
+the number of parses that the engine checks. With the default of `1`, an intent
+that needs another parse is not found. The flat pipeline plugin passes `100`.
+The domain and hierarchical plugins pass `1`. The results are not always in
+order of confidence, so take the maximum.
 
-for w in ["turn on", "switch on"]:
-    engine.register_entity(w, "OnKeyword")
-for w in ["turn off", "switch off"]:
-    engine.register_entity(w, "OffKeyword")
-for w in ["light", "lights", "lamp"]:
-    engine.register_entity(w, "LightKeyword")
-for w in ["kitchen", "bedroom", "hallway"]:
-    engine.register_entity(w, "RoomKeyword")
+## Engine methods
 
-engine.register_intent_parser(
-    IntentBuilder("lights:on")
-    .require("OnKeyword").require("LightKeyword")
-    .optionally("RoomKeyword").build())
+| Method | Use |
+|---|---|
+| `register_entity(entity_value, entity_type, alias_of=None)` | add a word or a phrase |
+| `register_regex_entity(regex_str)` | add a regular expression |
+| `register_intent_parser(intent_parser)` | add an intent; raises `ValueError` for another object |
+| `determine_intent(utterance, num_results=1, include_tags=False, context_manager=None, excluded_intents=())` | yield the matches; `excluded_intents` holds the names of intents to leave out |
+| `drop_intent_parser(parser_names)` | remove intents by name |
+| `drop_entity(entity_type=None, match_func=None)` | remove the values of a type |
+| `drop_regex_entity(entity_type=None, match_func=None)` | remove regular expressions by group name |
 
-engine.register_intent_parser(
-    IntentBuilder("lights:off")
-    .require("OffKeyword").require("LightKeyword")
-    .optionally("RoomKeyword").build())
+## In a skill
 
-for intent in engine.determine_intent("switch on the kitchen lights"):
-    if intent.get("confidence", 0) > 0:
-        print(intent["intent_type"], intent.get("RoomKeyword"))
-        # -> lights:on kitchen
-```
-
-## Tips
-
-- **Name intents `skill_id:intent_name`.** OVOS routes a match back to the
-  skill by the `skill_id` prefix. The colon convention is expected.
-- **Multi-word keywords must be contiguous.** `"turn off"` is registered as one
-  surface form and only tags when those words appear together. `"turn the
-  lights off"` will *not* match the keyword `"turn off"`.
-- **More `require`d slots = a sharper, higher-confidence intent.** A
-  single-keyword intent fires on that lone word in any sentence. A two-slot
-  intent demands a real command shape.
-- **Disambiguate overlapping intents** with `exclude`, not by hoping confidence
-  sorts them out.
-
-## In an OVOS skill
-
-Skills built with `ovos-workshop` do not call the engine directly, they
-register vocabulary and intents over the messagebus, and this plugin consumes
-those messages. The `IntentBuilder` API above is exactly what the skill side
-uses. See [Bus protocol](bus-protocol.md) for the message flow.
+A skill built with `ovos-workshop` does not call the engine. It registers `.voc`
+and `.rx` files and `IntentBuilder` rules, and `ovos-workshop` sends them on the
+messagebus. See [Bus protocol](bus-protocol.md).
 
 ---
+
 [← Quickstart](quickstart.md) · [Home](index.md) · [Configuration →](configuration.md)

@@ -1,85 +1,90 @@
 # Configuration
+<!-- agent-hint
+covers: pipeline ids, thresholds, config sections, languages, intent context, blacklists
+source: ovos_adapt/opm.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/pipelines.md, docs/bus-protocol.md
+-->
 
-## Entry points
+This page lists what you can set in `mycroft.conf` for the Adapt pipeline.
 
-The package publishes three OPM `opm.pipeline` entry points, the flat plugin
-and two domain-organised variants:
+## Pipeline ids
 
-```toml
-[project.entry-points."opm.pipeline"]
-"ovos-adapt-pipeline-plugin" = "ovos_adapt.opm:AdaptPipeline"
-"ovos-adapt-domain-pipeline-plugin" = "ovos_adapt.opm:DomainAdaptPipeline"
-"ovos-adapt-hierarchical-pipeline-plugin" = "ovos_adapt.opm:HierarchicalAdaptPipeline"
-```
+The `intents.pipeline` list sets the order of the matching stages. The flat
+plugin gives three ids:
 
-OVOS discovers each by its id. This page covers the flat
-`ovos-adapt-pipeline-plugin`. The variants behave the same way and accept the
-same keys in their own config sections, see [Pipeline variants](pipelines.md).
+| Pipeline id | Threshold key | In the default OpenVoiceOS pipeline |
+|---|---|---|
+| `ovos-adapt-pipeline-plugin-high` | `conf_high` | yes |
+| `ovos-adapt-pipeline-plugin-medium` | `conf_med` | yes |
+| `ovos-adapt-pipeline-plugin-low` | `conf_low` | no |
 
-## Enabling it in the pipeline
+The intent service asks each stage in the order of the list and takes the first
+match that it accepts. To add the `-low` id, add it to your list and keep the other stages.
 
-`mycroft.conf`, under `intents.pipeline`, lists the matcher stages in priority
-order. Each Adapt stage is referenced by id plus a confidence-tier suffix:
+## Thresholds
 
 ```json
 {
   "intents": {
-    "pipeline": [
-      "ovos-adapt-pipeline-plugin-high",
-      "ovos-padatious-pipeline-plugin-high",
-      "ovos-adapt-pipeline-plugin-medium",
-      "ovos-adapt-pipeline-plugin-low"
-    ]
+    "ovos-adapt-pipeline-plugin": {
+      "conf_high": 0.65,
+      "conf_med": 0.45,
+      "conf_low": 0.25
+    }
   }
 }
 ```
 
-A stage earlier in the list wins ties. A common layout runs every matcher's
-**high** tier first, then medium, then low, so a confident match from any
-matcher beats a shaky match from the one listed first.
-
-## Confidence tiers
-
-The plugin exposes three matchers, one per tier. Each returns a match only when
-its confidence clears the tier threshold:
-
-| Tier | Method | Default threshold | Config key |
-|---|---|---|---|
-| high | `match_high` | 0.65 | `conf_high` |
-| medium | `match_medium` | 0.45 | `conf_med` |
-| low | `match_low` | 0.25 | `conf_low` |
-
-The same utterance is scored once. The tier only decides which threshold the
-score must clear. Lower a threshold to let weaker matches through that tier;
-raise it to demand a stronger match.
-
-## Settings
-
 | Key | Default | Effect |
 |---|---|---|
-| `conf_high` | `0.65` | minimum confidence for a `match_high` result |
-| `conf_med` | `0.45` | minimum confidence for a `match_medium` result |
-| `conf_low` | `0.25` | minimum confidence for a `match_low` result |
-| `max_words` | `50` | utterances longer than this are skipped unmatched |
+| `conf_high` | `0.65` | the lowest confidence that `match_high` accepts |
+| `conf_med` | `0.45` | the lowest confidence that `match_medium` accepts |
+| `conf_low` | `0.25` | the lowest confidence that `match_low` accepts |
 
-Keep the thresholds ordered `conf_low <= conf_med <= conf_high`. An inverted
-order makes a tier unreachable.
+A value of `0` selects the default. The three ids use the same score, so keep
+`conf_low <= conf_med <= conf_high`.
 
-`max_words` is a guard: very long utterances are rarely commands and are
-expensive to expand into cliques, so they are dropped before matching.
+The flat plugin reads `intents.adapt` only when the
+`intents.ovos-adapt-pipeline-plugin` section is absent or empty. The other two
+plugins have their own sections, see [Pipeline variants](pipelines.md).
+
+The plugin does not try to match an utterance of 50 words or more. No config key
+changes this limit.
+
+## Languages
+
+The plugin creates one engine for `lang` and one for each entry of
+`secondary_langs`. It adds each intent to every engine. It puts vocabulary and
+an utterance into the engine of the closest configured language. It drops
+vocabulary for a language that is not close to a configured language.
+
+## Intent context
+
+The session field `intent_context` can fill a keyword and can gate an intent.
+[Bus protocol](bus-protocol.md) gives the rules.
+
+After a match, the plugin writes a matched keyword into the session context only
+in two cases: `context.greedy` is `true`, or `context.keywords` lists the entity
+type. Both settings are off by default.
+
+## Blacklists
+
+The plugin skips an intent that `blacklisted_intents` of the session lists, and
+an intent of a skill that `blacklisted_skills` lists. When the best intent for
+an utterance is on a list, the plugin does not take the second best intent for
+that utterance.
 
 ## Tuning
 
-- **Too many false matches** (the assistant acts on off-hand remarks), raise
-  `conf_high`, or give the over-eager intents more `require`d slots so they
-  demand a fuller command. See [Concepts](concepts.md).
-- **Real commands missed**, check the utterance actually contains a registered
-  surface form for every required slot. Confidence cannot rescue a missing
-  `require`. Lowering `conf_low` only helps if the intent scored *something*.
-- **Confidence feels low on correct matches**, short keywords in long
-  sentences score low by design (little of the utterance is covered). Register
-  longer, more specific surface forms, or add `optionally` slots that cover
-  more words.
+- **The assistant acts on casual speech.** Raise `conf_high` and `conf_med`, or
+  add `require` rules to the intent.
+- **A command does not match.** Make sure that the utterance holds a registered
+  form for each required type.
+- **A correct match has a low score.** Register longer forms, or add
+  `optionally` rules that cover more of the utterance.
 
 ---
+
 [← Writing intents](writing-intents.md) · [Home](index.md) · [Pipeline variants →](pipelines.md)

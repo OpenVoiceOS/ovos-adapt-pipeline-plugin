@@ -1,90 +1,68 @@
-# Quickstart
+# Quickstart: match an utterance through the pipeline
+<!-- agent-hint
+covers: register a keyword intent on a bus and match one utterance with AdaptPipeline
+source: ovos_adapt/opm.py, test/test_intent4_spec.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/writing-intents.md, docs/bus-protocol.md
+-->
 
-## Install
+This page shows one utterance and its match, from registration to result. The
+[README](../README.md) gives the install command.
 
-```bash
-pip install ovos-adapt-parser
-```
+## Example
 
-This pulls in the OVOS pipeline plugin and the bundled adapt parser.
-
-## Match an utterance with the engine directly
-
-The adapt parser works standalone, no OVOS, no messagebus. This is the fastest
-way to see it work and the best way to prototype intents.
-
-```python
-from ovos_adapt.intent import IntentBuilder
-from ovos_adapt.engine import IntentDeterminationEngine
-
-engine = IntentDeterminationEngine()
-
-# 1. register vocabulary: surface forms grouped by entity type
-for word in ["weather", "forecast"]:
-    engine.register_entity(word, "WeatherKeyword")
-for city in ["Seattle", "San Francisco", "Tokyo"]:
-    engine.register_entity(city, "Location")
-for kind in ["snow", "rain", "wind", "sun"]:
-    engine.register_entity(kind, "WeatherType")
-
-# 2. build an intent over those entity types
-weather = IntentBuilder("WeatherIntent") \
-    .require("WeatherKeyword") \
-    .require("Location") \
-    .optionally("WeatherType") \
-    .build()
-engine.register_intent_parser(weather)
-
-# 3. match
-for intent in engine.determine_intent("what is the rain forecast in Tokyo"):
-    if intent.get("confidence", 0) > 0:
-        print(intent)
-```
-
-Output (abridged):
+The script uses `FakeBus`, an in-process bus from `ovos-utils`. It registers one
+keyword intent and asks the pipeline for a match.
 
 ```python
-{'intent_type': 'WeatherIntent',
- 'WeatherKeyword': 'forecast',
- 'Location': 'Tokyo',
- 'WeatherType': 'rain',
- 'confidence': 0.72}
+from ovos_bus_client.message import Message
+from ovos_utils.fakebus import FakeBus
+
+from ovos_adapt.opm import AdaptPipeline
+
+bus = FakeBus()
+pipeline = AdaptPipeline(bus)
+
+bus.emit(Message("ovos.intent.register.keyword", {
+    "skill_id": "lighting.skill",
+    "intent_name": "set_brightness",
+    "lang": "en-US",
+    "required": [
+        {"name": "set", "samples": ["set", "change", "adjust"]},
+        {"name": "brightness", "samples": ["brightness", "light level"]},
+    ],
+}, {"skill_id": "lighting.skill"}))
+
+match = pipeline.match_low(["set the brightness"], "en-US",
+                           Message("recognizer_loop:utterance"))
+print(match.match_type)  # lighting.skill:set_brightness
+print(match.skill_id)    # lighting.skill
 ```
 
-`determine_intent` yields one result per clique, best first. Filter on
-`confidence > 0`, a zero score means a required slot was missing.
+The plugin keeps one engine for each configured language. The example needs
+`en-US`, the default value of `lang`.
 
-More runnable examples ship in the [`examples/`](../examples) folder.
+## Steps
 
-## Enable the pipeline in OVOS
+1. The registration names two vocabularies, `set` and `brightness`, and makes
+   both required.
+2. The plugin adds the skill id to each vocabulary name, so two skills can use
+   the same name.
+3. The utterance holds `set` and `brightness`, so the rule is satisfied.
+4. The result has `match_type` `lighting.skill:set_brightness`. The part before
+   the colon is the `skill_id`.
 
-In a full OVOS install the plugin runs as a pipeline stage. Add its entry-point
-id to the pipeline list in `mycroft.conf`:
+The utterance `set the volume` gives no match, because no word of the
+`brightness` vocabulary occurs in it.
 
-```json
-{
-  "intents": {
-    "pipeline": [
-      "ovos-adapt-pipeline-plugin-high",
-      "ovos-padatious-pipeline-plugin-high",
-      "ovos-adapt-pipeline-plugin-medium",
-      "ovos-adapt-pipeline-plugin-low"
-    ]
-  }
-}
-```
+## In a running OpenVoiceOS
 
-The `-high` / `-medium` / `-low` suffixes select the confidence tier for that
-slot in the pipeline (see [Configuration](configuration.md)). Skills then
-register their vocabulary and intents over the messagebus. The plugin matches
-incoming utterances automatically. You do not call the engine yourself, see
-[Bus protocol](bus-protocol.md) for what happens under the hood.
-
-## Next
-
-- [Writing intents](writing-intents.md), `require` / `optionally` / `one_of` /
-  `exclude`, regex entities, and full examples.
-- [Configuration](configuration.md), tune the confidence thresholds.
+A skill does not call the plugin. `ovos-workshop` reads the `.voc` files of the
+skill and sends the registrations on the messagebus. The intent service calls
+`match_high`, `match_medium` or `match_low` for each id in the pipeline list.
+See [Configuration](configuration.md).
 
 ---
+
 [← Concepts](concepts.md) · [Home](index.md) · [Writing intents →](writing-intents.md)
