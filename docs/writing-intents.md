@@ -112,7 +112,7 @@ order of confidence, so take the maximum.
 | `register_entity(entity_value, entity_type, alias_of=None)` | add a word or a phrase |
 | `register_regex_entity(regex_str)` | add a regular expression |
 | `register_intent_parser(intent_parser)` | add an intent; raises `ValueError` for another object |
-| `determine_intent(utterance, num_results=1, include_tags=False, context_manager=None)` | yield the matches |
+| `determine_intent(utterance, num_results=1, include_tags=False, context_manager=None, excluded_intents=())` | yield the matches; `excluded_intents` holds the names of intents to leave out |
 | `drop_intent_parser(parser_names)` | remove intents by name |
 | `drop_entity(entity_type=None, match_func=None)` | remove the values of a type |
 | `drop_regex_entity(entity_type=None, match_func=None)` | remove regular expressions by group name |

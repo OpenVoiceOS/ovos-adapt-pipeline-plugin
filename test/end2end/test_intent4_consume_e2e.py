@@ -64,13 +64,6 @@ class _Intent4AdaptHarness(E2EPipelineHarness):
         from ovos_bus_client.message import Message
         self.bus.emit(Message("detach_skill", {"skill_id": self.SKILL_ID},
                               {"skill_id": self.SKILL_ID}))
-        # Adapt realises §8.5 disable by mutating the *session* blacklist, and
-        # the no-session path resolves to the shared SessionManager.default_
-        # session singleton — its blacklist leaks across tests. Reset it so a
-        # prior disable test cannot suppress a later match.
-        from ovos_bus_client.session import SessionManager
-        SessionManager.default_session.blacklisted_intents = []
-        SessionManager.default_session.blacklisted_skills = []
 
     def _register_keyword(self, intent_name, required, *, optional=None,
                           one_of=None, excluded=None, lang="en-US", settle=1.0):
@@ -216,16 +209,7 @@ class TestSpecDeregister(_Intent4AdaptHarness):
 class TestSpecDisableEnable(_Intent4AdaptHarness):
     """§8.5: ``ovos.intent.disable`` suppresses, ``ovos.intent.enable`` re-arms.
 
-    DIVERGENCE (real finding): unlike padatious / padacioso / nebulento /
-    palavreado — which keep a *global* disabled-set keyed on the registration —
-    adapt realises disable by appending the intent to the **session**
-    blacklist (``SessionManager.get(message).blacklisted_intents``). It is
-    therefore scoped to whichever Session the disable Message carries. These
-    tests drive the *default* session (no session override on either the
-    disable or the utterance), where ``SessionManager`` returns the shared
-    ``default_session`` singleton, so the suppression is observable. A disable
-    addressed to one session would NOT suppress an utterance in another — a
-    departure from the spec's registration-scoped wording in §8.5.
+    A disable under the default session is device-wide.
     """
 
     def test_spec_disable_suppresses_on_default_session(self):
@@ -234,7 +218,6 @@ class TestSpecDisableEnable(_Intent4AdaptHarness):
             required={"TurnOff": ["off"], "Light": ["lights"]},
         )
         self._emit(INTENT_DISABLE, "lights_off")
-        # default session (no override) — same one the disable mutated
         self.expect_no_match("turn off the lights", timeout=3.0)
 
     def test_spec_enable_rearms_on_default_session(self):
@@ -250,17 +233,9 @@ class TestSpecDisableEnable(_Intent4AdaptHarness):
         )
         self.assertIsNotNone(msg, "intent should match again after enable")
 
-    @pytest.mark.xfail(
-        strict=False,
-        reason="INTENT-4 §8.5: 'plugins exclude it from match candidacy until "
-               "it is re-enabled' — adapt scopes disable to the disable "
-               "Message's Session (SessionManager.get(message).blacklisted_"
-               "intents), so a disable on one session does NOT suppress a "
-               "match in a different session; the others keep a global set.",
-    )
     def test_spec_disable_is_global_across_sessions(self):
         """A disable with no session must suppress an utterance carrying an
-        unrelated session (§8.5 is registration-scoped, not session-scoped)."""
+        unrelated session, which inherits the default registration (§11.2)."""
         self._register_keyword(
             "lights_off",
             required={"TurnOff": ["off"], "Light": ["lights"]},

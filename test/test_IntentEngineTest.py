@@ -24,6 +24,20 @@ class IntentEngineTests(unittest.TestCase):
     def setUp(self):
         self.engine = IntentDeterminationEngine()
 
+    def testIntentParserNeedsNoName(self):
+        """A parser needs only a callable ``validate``."""
+        class Parser:
+            def validate(self, tags, confidence):
+                return self.validate_with_tags(tags, confidence)[0]
+
+            def validate_with_tags(self, tags, confidence):
+                return {"intent_type": "custom", "confidence": confidence}, tags
+
+        self.engine.register_entity("tree", "tree_type")
+        self.engine.register_intent_parser(Parser())
+        intent = next(self.engine.determine_intent("go to the tree house"))
+        assert intent["intent_type"] == "custom"
+
     def testRegisterIntentParser(self):
         assert len(self.engine.intent_parsers) == 0
         try:
