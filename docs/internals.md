@@ -51,8 +51,14 @@ intent_confidence = sum of tag_confidence over the tags that the intent uses
 confidence        = intent_confidence / number of tags * parse_confidence
 ```
 
-`number of tags` counts all tags of the parse and the context entities. So a tag
-that the intent does not use lowers the score.
+`number of tags` counts all tags of the parse. It also counts each context
+entity that is not a tag of the parse.
+
+A tag of the utterance that the intent does not use raises this number by one.
+It also adds its own term to `parse_confidence`. Compare that term with
+`parse_confidence / number of tags` without the tag. The score goes down when the
+term is smaller, and goes up when the term is larger. An unused context entity
+that is not a tag of the parse adds no matched text, so it lowers the score.
 
 A missing `require` type, a `one_of` group with no tag, or an `exclude` tag
 gives a confidence of zero.

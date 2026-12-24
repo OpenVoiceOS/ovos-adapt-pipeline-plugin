@@ -60,8 +60,8 @@ Each match has a confidence score. Three things set it:
 
 - The part of the utterance that the tags cover, counted in characters.
 - The number of tags that the intent uses.
-- The number of tags in the parse. A tag that the intent does not use lowers
-  the score.
+- The number of tags in the parse. A tag that the intent does not use adds to
+  this number and also to the covered part. So it can lower or raise the score.
 
 A short keyword in a long sentence gives a low score. [Internals](internals.md)
 gives the formula. The pipeline accepts a score only at or above the threshold

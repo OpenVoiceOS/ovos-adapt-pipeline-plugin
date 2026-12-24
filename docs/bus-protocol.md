@@ -43,9 +43,10 @@ The data field `skill_id` names the skill that the message acts on.
 A vocabulary in `required`, `optional`, `one_of` or `excluded` is an object with
 `name` and `samples`. `one_of` is a list of groups.
 
-The plugin ignores a keyword registration in these cases: `skill_id` or
-`intent_name` is absent, `required` and `one_of` are both empty, or a `required`
-vocabulary has no `name` or no `samples`.
+The plugin ignores a keyword registration when `skill_id` or `intent_name` is
+absent, or when `required` and `one_of` are both empty. When a `required`
+vocabulary has no `name` or no `samples`, the plugin does not add the intent.
+The `required` vocabularies before that one stay registered.
 
 ## Query messages
 
@@ -67,7 +68,8 @@ The plugin follows OVOS-CONTEXT-1 for the session field `intent_context`.
   `{"key": "...", "scope": "shared"}` names a shared key.
 - **Keywords.** A live entry with a text value fills a keyword of the same name.
   A value in the utterance wins over the context value. The utterance must hold
-  at least one registered word or phrase.
+  at least one registered word or phrase, or a match of a registered regular
+  expression.
 
 ## The match result
 

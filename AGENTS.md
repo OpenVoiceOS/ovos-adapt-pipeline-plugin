@@ -30,8 +30,9 @@ ruff check .                                                 # lint.yml
 python3 docs/check_examples.py                               # docs against source
 ```
 
-Other workflows on a pull request: `coverage.yml`, `license_check.yml`,
-`opm-check.yml`, `pip_audit.yml`, `release-preview.yml`, `repo-health.yml`.
+Other workflows on a pull request: `conventional-label.yml`, `coverage.yml`,
+`license_check.yml`, `opm-check.yml`, `pip_audit.yml`, `release-preview.yml`,
+`repo-health.yml`.
 
 ## Rules that a test or a workflow enforces
 
