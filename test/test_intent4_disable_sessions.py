@@ -1,4 +1,5 @@
 """OVOS-INTENT-4 §8.5: the sessions that ``ovos.intent.disable`` reaches."""
+from contextlib import suppress
 from threading import Thread
 
 import pytest
@@ -22,21 +23,21 @@ def context(session_id=None):
     return ctx
 
 
-def register(pipeline, intent_name="play_music"):
+def register(pipeline, intent_name="play_music", samples=("play music",)):
     pipeline.bus.emit(Message(SpecMessage.INTENT_REGISTER_KEYWORD, {
         "skill_id": SKILL, "intent_name": intent_name, "lang": "en-US",
-        "required": [{"name": "Play", "samples": ["play music"]}],
+        "required": [{"name": "Play", "samples": list(samples)}],
         "optional": [], "one_of": [], "excluded": []}, context()))
 
 
-def toggle(pipeline, topic, session_id=None):
+def toggle(pipeline, topic, session_id=None, extra=None):
     pipeline.bus.emit(Message(topic, {
-        "skill_id": SKILL, "intent_name": "play_music", "lang": "en-US"},
-        context(session_id)))
+        "skill_id": SKILL, "intent_name": "play_music", "lang": "en-US",
+        **(extra or {})}, context(session_id)))
 
 
 def matched_intent(pipeline, session_id=None):
-    message = Message("recognizer_loop:utterance",
+    message = Message(SpecMessage.UTTERANCE,
                       {"utterances": ["play music"]}, context(session_id))
     match = pipeline.match_high(["play music"], "en-US", message)
     return match and match.match_type
@@ -135,13 +136,24 @@ def test_registration_keeps_the_disable(pipeline):
     assert not matches(pipeline)
 
 
+@pytest.mark.parametrize("session_id", [None, "sat-1"])
 @pytest.mark.parametrize("topic", [SpecMessage.INTENT_DEREGISTER,
                                    SpecMessage.SKILL_DEREGISTER])
-def test_deregistration_resets_the_disable(pipeline, topic):
-    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+def test_deregistration_resets_the_disable(pipeline, topic, session_id):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE, session_id)
     toggle(pipeline, topic)
     register(pipeline)
-    assert matches(pipeline)
+    assert matches(pipeline, session_id)
+
+
+def test_session_id_in_the_data_is_ignored(pipeline):
+    """The session comes from the context only (§11.1)."""
+    toggle(pipeline, SpecMessage.INTENT_DISABLE, "sat-1", {"session_id": "sat-2"})
+    assert not matches(pipeline, "sat-1")
+    assert matches(pipeline, "sat-2")
+
+    toggle(pipeline, SpecMessage.INTENT_ENABLE, "sat-1", {"session_id": "sat-2"})
+    assert matches(pipeline, "sat-1")
 
 
 def test_deregistration_keeps_the_disable_of_other_intents(pipeline):
@@ -172,4 +184,49 @@ def test_deregistration_during_a_disable_leaves_no_disabled_state(pipeline):
     toggle(pipeline, SpecMessage.INTENT_DISABLE)
     threads[0].join(10)
     register(pipeline)
+    assert matches(pipeline)
+
+
+@pytest.fixture
+def disable_while_storing(pipeline, monkeypatch):
+    """Send a disable after each vocabulary sample that is stored."""
+    store = pipeline.register_vocabulary
+
+    def store_then_disable(*args, **kwargs):
+        store(*args, **kwargs)
+        toggle(pipeline, SpecMessage.INTENT_DISABLE)
+
+    pipeline.detach_skill(SKILL)
+    monkeypatch.setattr(pipeline, "register_vocabulary", store_then_disable)
+    yield
+    monkeypatch.undo()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="ovos-adapt-pipeline-plugin#97")
+def test_disable_during_the_registration_is_kept(pipeline, disable_while_storing):
+    register(pipeline)
+    assert not matches(pipeline)
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
+    assert matches(pipeline)
+
+
+@pytest.mark.parametrize("samples", [[], ["play music", 5]])
+def test_failed_registration_leaves_no_disabled_state(
+        pipeline, disable_while_storing, monkeypatch, samples):
+    """A registration that fails registers nothing that a disable can act on."""
+    with suppress(TypeError):
+        register(pipeline, samples=samples)
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    monkeypatch.undo()
+    register(pipeline)
+    assert matches(pipeline)
+
+
+def test_failed_second_registration_keeps_the_disable(pipeline):
+    toggle(pipeline, SpecMessage.INTENT_DISABLE)
+    with suppress(TypeError):
+        register(pipeline, samples=["play music", 5])
+    assert not matches(pipeline)
+    toggle(pipeline, SpecMessage.INTENT_ENABLE)
     assert matches(pipeline)
