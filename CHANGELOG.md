@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.12a1](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.12a1) (2026-12-28)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.11a2...1.6.12a1)
+
+**Merged pull requests:**
+
+- fix: ovos.intent.disable controls matching in the sessions it reaches [\#98](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/pull/98) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.6.11a2](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/tree/1.6.11a2) (2026-12-24)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-adapt-pipeline-plugin/compare/1.6.11a1...1.6.11a2)
