@@ -13,10 +13,18 @@
 # limitations under the License.
 #
 
+import re
+
 from ovos_adapt.tools.text.trie import Trie
 from six.moves import xrange
 
 __author__ = 'seanfitz'
+
+# The tokenizer knows only ASCII letters, so it splits a word at a mark beside
+# any other letter: "s'échapper" gives "s", "'", "échapper".
+_OTHER_LETTER = r"[^\W\x00-\x7f]"
+_SPLIT_WORD = re.compile(rf"(?<=\w) ?(['-]) (?={_OTHER_LETTER})"
+                         rf"|(?<={_OTHER_LETTER}) (') ?(?=\w)")
 
 
 class EntityTagger(object):
@@ -49,6 +57,16 @@ class EntityTagger(object):
         decorated.sort(key=lambda x: (x[0], x[1]))
         return [tag for start_token, end_token, tag in decorated]
 
+    @staticmethod
+    def _gather(trie, part):
+        """The known entities that start ``part``, in split and in whole words."""
+        yield from trie.gather(part)
+        whole = _SPLIT_WORD.sub(r"\1\2", part)
+        if whole != part:
+            for entity in trie.gather(whole):
+                if not part.startswith(entity['match']):  # found above
+                    yield entity
+
     def tag(self, utterance, context_trie=None):
         """
         Tag known entities within the utterance.
@@ -71,9 +89,12 @@ class EntityTagger(object):
                 local_trie = Trie()
                 for regex_entity in self.regex_entities:
                     match = regex_entity.match(part)
-                    groups = match.groupdict() if match else {}
-                    for key in list(groups):
-                        match_str = groups.get(key)
+                    # a named group that took no part in the match (an
+                    # optional or alternative one: groupdict() gives None)
+                    # tagged nothing, so it is not an entity
+                    groups = {key: value for key, value in match.groupdict().items()
+                              if value is not None} if match else {}
+                    for key, match_str in groups.items():
                         local_trie.insert(match_str, (match_str, key))
                 sub_tagger = EntityTagger(local_trie, self.tokenizer, max_tokens=self.max_tokens)
                 for sub_entity in sub_tagger.tag(part):
@@ -88,7 +109,7 @@ class EntityTagger(object):
         for i in xrange(len(tokens)):
             part = ' '.join(tokens[i:])
 
-            for new_entity in self.trie.gather(part):
+            for new_entity in self._gather(self.trie, part):
                 new_entity['data'] = list(new_entity['data'])
                 entities.append({
                     'match': new_entity.get('match'),
@@ -100,7 +121,7 @@ class EntityTagger(object):
                 })
 
             if context_trie:
-                for new_entity in context_trie.gather(part):
+                for new_entity in self._gather(context_trie, part):
                     new_entity['data'] = list(new_entity['data'])
                     new_entity['confidence'] *= 2.0  # context entities get double the weight!
                     context_entities.append({

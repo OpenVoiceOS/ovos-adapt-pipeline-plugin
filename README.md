@@ -1,93 +1,119 @@
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE.md) 
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE.md)
 
-Adapt Intent Parser
-==================
-The Adapt Intent Parser is a flexible and extensible intent definition and determination framework. It is intended to parse natural language text into a structured intent that can then be invoked programatically.
+# Adapt intent pipeline plugin
+<!-- agent-hint
+covers: what the plugin does, install, one engine example, the pipeline ids and thresholds
+source: pyproject.toml, ovos_adapt/opm.py, ovos_adapt/engine.py, ovos_adapt/intent.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-This repository contains a OVOS pipeline plugin and bundles a fork of the original [adapt-parser](https://github.com/MycroftAI/adapt) from the defunct MycroftAI
+This [OpenVoiceOS](https://github.com/OpenVoiceOS) pipeline plugin matches
+keyword intents with the Adapt parser. A skill registers keywords and a rule.
+The plugin returns the intent whose rule the utterance satisfies, together
+with the matched keywords. Matching needs no training step and no model file.
 
-Examples
-========
-Executable examples can be found in the [examples folder](https://github.com/MycroftAI/adapt/tree/master/examples).
+The repository holds a fork of the
+[MycroftAI/adapt](https://github.com/MycroftAI/adapt) parser. The package name
+is `ovos-adapt-parser` and the Python import name is `ovos_adapt`.
 
-Intent Modelling
-================
-In this context, an Intent is an action the system should perform. In the context of Pandora, we’ll define two actions: List Stations, and Select Station (aka start playback)
+## Install
 
-With the Adapt intent builder:
-```Python
-list_stations_intent = IntentBuilder('pandora:list_stations')\
-    .require('Browse Music Command')\
-    .build()
+```bash
+uv pip install --prerelease=allow ovos-adapt-parser
 ```
 
-For the above, we are describing a “List Stations” intent, which has a single requirement of a “Browse Music Command” entity.
+The `--prerelease=allow` flag is necessary for the behaviour in these pages: the
+stable release on PyPI has only the flat pipeline and does not read the
+OVOS-INTENT-4 topics.
 
-```Python
-play_music_command = IntentBuilder('pandora:select_station')\
-    .require('Listen Command')\
-    .require('Pandora Station')\
-    .optionally('Music Keyword')\
-    .build()
-```
+Run the command in the environment that runs OpenVoiceOS, then restart
+OpenVoiceOS. The `plugins` extra of `ovos-core` depends on this package.
 
+## Example
 
-For the above, we are describing a “Select Station” (aka start playback) intent, which requires a “Listen Command” entity, a “Pandora Station”, and optionally a “Music Keyword” entity.
-
-Entities
-========
-
-Entities are a named value. Examples include:
-`Blink 182` is an `Artist`
-`The Big Bang Theory` is a `Television Show`
-`Play` is a `Listen Command`
-`Song(s)` is a `Music Keyword`
-
-For my Pandora implementation, there is a static set of vocabulary for the Browse Music Command, Listen Command, and Music Keyword (defined by me, a native english speaker and all-around good guy). Pandora Station entities are populated via a "List Stations" API call to Pandora. Here’s what the vocabulary registration looks like.
-
-```Python
-def register_vocab(entity_type, entity_value):
-    pass
-    # a tiny bit of code 
-
-def register_pandora_vocab(emitter):
-    for v in ["stations"]:
-        register_vocab('Browse Music Command', v)
-
-    for v in ["play", "listen", "hear"]:
-        register_vocab('Listen Command', v)
-
-    for v in ["music", "radio"]:
-        register_vocab('Music Keyword', v)
-
-    for v in ["Pandora"]:
-        register_vocab('Plugin Name', v)
-
-    station_name_regex = re.compile(r"(.*) Radio")
-    p = get_pandora()
-    for station in p.stations:
-        m = station_name_regex.match(station.get('stationName'))
-        if not m:
-            continue
-        for match in m.groups():
-            register_vocab('Pandora Station', match)
-```
-
-
-Reporting Issues
-================
-It's often difficult to debug issues with adapt without a complete context. To facilitate simpler debugging,
-please include a serialized copy of the intent determination engine using the debug dump
-utilities.
+The engine works with no messagebus.
 
 ```python
 from ovos_adapt.engine import IntentDeterminationEngine
+from ovos_adapt.intent import IntentBuilder
 
 engine = IntentDeterminationEngine()
-# Load engine with vocabulary and parsers
+engine.register_entity("play", "PlayVerb")
+engine.register_entity("the big bang theory", "Television Show")
+engine.register_intent_parser(
+    IntentBuilder("play television intent")
+    .require("PlayVerb")
+    .require("Television Show")
+    .build())
 
-import ovos_adapt.tools.debug as atd
-
-atd.dump(engine, 'debug.ovos_adapt')
+intent = next(engine.determine_intent("play the big bang theory"))
+print(intent["intent_type"])      # play television intent
+print(intent["PlayVerb"])         # play
+print(intent["Television Show"])  # the big bang theory
 ```
 
+To match an utterance through the pipeline plugin, read the
+[quickstart](docs/quickstart.md). The [`examples/`](examples) folder holds
+command line scripts.
+
+## Configuration
+
+The plugin adds three ids for the `intents.pipeline` list of `mycroft.conf`:
+`ovos-adapt-pipeline-plugin-high`, `ovos-adapt-pipeline-plugin-medium` and
+`ovos-adapt-pipeline-plugin-low`. The default OpenVoiceOS pipeline runs the
+`-high` and `-medium` ids.
+
+Each id accepts a match only at or above its threshold:
+
+```json
+{
+  "intents": {
+    "ovos-adapt-pipeline-plugin": {
+      "conf_high": 0.65,
+      "conf_med": 0.45,
+      "conf_low": 0.25
+    }
+  }
+}
+```
+
+| Key | Default | Effect |
+|---|---|---|
+| `conf_high` | `0.65` | the lowest confidence that the `-high` id accepts |
+| `conf_med` | `0.45` | the lowest confidence that the `-medium` id accepts |
+| `conf_low` | `0.25` | the lowest confidence that the `-low` id accepts |
+
+The package holds two more pipeline plugins that keep a separate engine for
+each skill. See [Pipeline variants](docs/pipelines.md).
+
+## Documentation
+
+| Page | What you get there |
+|---|---|
+| [Documentation index](docs/index.md) | all pages in reading order |
+| [Concepts and limits](docs/concepts.md) | keywords, rules, confidence, and what does not match |
+| [Quickstart](docs/quickstart.md) | one utterance matched through the pipeline plugin |
+| [Writing intents](docs/writing-intents.md) | vocabulary, rules, regex entities, engine methods |
+| [Configuration](docs/configuration.md) | pipeline ids, config keys, languages, intent context |
+| [Pipeline variants](docs/pipelines.md) | flat, domain and hierarchical plugins |
+| [Bus protocol](docs/bus-protocol.md) | the messages that the plugin reads and sends |
+| [Internals](docs/internals.md) | tagging, the confidence formula, debugging |
+| [Engine comparison](docs/benchmark.md) | the script that compares the three engines |
+| [OVOS technical manual: Adapt pipeline](https://openvoiceos.github.io/beta-technical-manual/adapt-pipeline/) | where Adapt stands in the OpenVoiceOS pipeline |
+
+## Related projects
+
+- [ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager) finds and loads this plugin.
+- [ovos-padatious-pipeline-plugin](https://github.com/OpenVoiceOS/ovos-padatious-pipeline-plugin) matches intents that a skill defines with example sentences.
+- [ovos-workshop](https://github.com/OpenVoiceOS/ovos-workshop) is the skill framework that sends vocabulary and intents to this plugin.
+
+## Credits
+
+Sean Fitzgerald is the author of the Adapt parser. The parser comes from
+[MycroftAI/adapt](https://github.com/MycroftAI/adapt), from Mycroft AI.
+
+## License
+
+Apache License 2.0. See [LICENSE.md](LICENSE.md).
