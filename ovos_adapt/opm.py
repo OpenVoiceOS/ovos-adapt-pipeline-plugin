@@ -15,9 +15,10 @@
 """An intent parsing service using the Adapt parser."""
 import re
 import time
+from contextlib import contextmanager
 from functools import lru_cache, wraps
 from threading import Lock
-from typing import List, Optional, Iterable, Union, Dict
+from typing import List, Optional, Iterable, Set, Tuple, Union, Dict
 
 from ovos_bus_client.client import MessageBusClient
 from ovos_bus_client.message import Message
@@ -25,7 +26,8 @@ from ovos_bus_client.session import SessionManager
 from ovos_bus_client.util import get_message_lang
 from ovos_config.config import Configuration
 from ovos_plugin_manager.templates.pipeline import IntentHandlerMatch, ConfidenceMatcherPipeline
-from ovos_spec_tools import closest_lang, standardize_lang, SpecMessage, gate_satisfied, is_live
+from ovos_spec_tools import (DEFAULT_SESSION_ID, SpecMessage, closest_lang, gate_satisfied,
+                             is_live, standardize_lang)
 from ovos_utils import flatten_list
 from ovos_utils.fakebus import FakeBus
 from ovos_utils.log import LOG
@@ -202,6 +204,11 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
         # candidate keyword before matching.
         self._intent_keywords: Dict[str, Dict] = {}
 
+        # OVOS-INTENT-4 §8.5 disabled intents: (session_id, adapt intent label)
+        self._disabled_intents: Set[Tuple[str, str]] = set()
+        # labels of the registrations that run at this moment (see _registering)
+        self._pending_labels: List[str] = []
+
         for topic, handler in self._bus_handlers():
             self.bus.on(topic, handler)
 
@@ -316,7 +323,8 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
                 intents = [i for i in self.engines[lang].determine_intent(
                     utt, 100,
                     include_tags=True,
-                    context_manager=self._context_manager(sess))
+                    context_manager=self._context_manager(sess),
+                    excluded_intents=self._disabled_labels(sess))
                     if self._context_gate_ok(i, sess)]
                 if intents:
                     utt_best = max(
@@ -378,6 +386,17 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
         return gate_satisfied(sess.intent_context or {},
                               gate['requires'], gate['excludes'],
                               owner_id=skill_id)
+
+    def _disabled_labels(self, sess) -> Set[str]:
+        """Labels of the intents disabled (OVOS-INTENT-4 §8.5) for a session.
+
+        Every session inherits the registrations of the default session
+        (§11.2), so a disable under the default session reaches all of them.
+        A disable under a named session reaches that session only.
+        """
+        # copy() is atomic: a bus thread can add a pair during a match
+        return {label for session_id, label in self._disabled_intents.copy()
+                if session_id in (DEFAULT_SESSION_ID, sess.session_id)}
 
     @staticmethod
     def _unmunge_keyword_name(entity_type: str, skill_id: str) -> str:
@@ -514,6 +533,38 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
                       if m["skill_id"] == skill_id]:
             self._intent_keywords.pop(label, None)
 
+    @contextmanager
+    def _registering(self, label):
+        """Let a disable find ``label`` while its registration still runs.
+
+        Bus handlers run concurrently, and the label is in
+        ``_intent_keywords`` only after every sample is stored. A registration
+        that fails leaves no disabled state behind.
+        """
+        with self.lock:
+            self._pending_labels.append(label)
+        try:
+            yield
+        finally:
+            with self.lock:
+                # a list: two languages of one intent can register together
+                self._pending_labels.remove(label)
+                if label not in self._intent_keywords and label not in self._pending_labels:
+                    self._disabled_intents = {pair for pair in self._disabled_intents
+                                              if pair[1] != label}
+
+    def _forget_disabled(self, removed):
+        """Drop the disabled state of each label that ``removed`` accepts.
+
+        A deregistration resets the state (OVOS-INTENT-4 §8.1).
+        """
+        # the lock pairs with handle_spec_disable_intent: a disable cannot add
+        # a label between the removal of its registration and this cleanup
+        with self.lock:
+            self._disabled_intents = {(session_id, label)
+                                      for session_id, label in self._disabled_intents
+                                      if not removed(label)}
+
     @_invalidates_match_cache
     def register_vocabulary(self, entity_value: str, entity_type: str,
                             alias_of: str, regex_str: str, lang: str,
@@ -588,6 +639,7 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
             self._detach_skill_keywords(skill_id)
             self._detach_skill_regexes(skill_id)
         self._forget_intent_keywords(skill_id)
+        self._forget_disabled(lambda label: label.startswith(f"{skill_id}:"))
 
     @staticmethod
     def _warn_ownership_collision(owners, skill_id, names):
@@ -675,6 +727,7 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
             ]
             self.engines[lang].intent_parsers = new_parsers
         self._intent_keywords.pop(intent_name, None)
+        self._forget_disabled(lambda label: label == intent_name)
 
     @_invalidates_match_cache
     def shutdown(self):
@@ -904,57 +957,58 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
                         f"one_of are both empty")
             return
 
-        builder = IntentBuilder(self._spec_intent_name(skill_id, intent_name))
+        label = self._spec_intent_name(skill_id, intent_name)
+        with self._registering(label):
+            builder = IntentBuilder(label)
 
-        for descriptor in required:
-            entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
-            if entity_type is None:
-                LOG.warning(f"ignoring malformed keyword intent "
-                            f"{skill_id}:{intent_name} (lang={lang}): a required "
-                            f"vocabulary descriptor lacks name/samples")
-                return
-            builder.require(entity_type)
+            for descriptor in required:
+                entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
+                if entity_type is None:
+                    LOG.warning(f"ignoring malformed keyword intent "
+                                f"{skill_id}:{intent_name} (lang={lang}): a required "
+                                f"vocabulary descriptor lacks name/samples")
+                    return
+                builder.require(entity_type)
 
-        for descriptor in optional:
-            entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
-            if entity_type is not None:
-                builder.optionally(entity_type)
-
-        for group in one_of:
-            members = []
-            for descriptor in group:
+            for descriptor in optional:
                 entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
                 if entity_type is not None:
-                    members.append(entity_type)
-            if members:
-                builder.one_of(*members)
+                    builder.optionally(entity_type)
 
-        for descriptor in excluded:
-            entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
-            if entity_type is not None:
-                builder.exclude(entity_type)
+            for group in one_of:
+                members = []
+                for descriptor in group:
+                    entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
+                    if entity_type is not None:
+                        members.append(entity_type)
+                if members:
+                    builder.one_of(*members)
 
-        self.register_intent(builder.build())
-        label = self._spec_intent_name(skill_id, intent_name)
-        # OVOS-CONTEXT-1 §7 — map the un-namespaced vocabulary names to the
-        # namespaced adapt entity_types so a context entry keyed by the bare
-        # name (e.g. ``person``) injects a candidate for this intent's keyword.
-        keyword_types = {}
-        for descriptor in list(required) + list(optional):
-            n = descriptor.get("name")
-            if n:
-                keyword_types[n] = self._spec_entity_type(skill_id, n)
-        for group in one_of:
-            for descriptor in group:
+            for descriptor in excluded:
+                entity_type = self._register_spec_vocab(descriptor, skill_id, lang)
+                if entity_type is not None:
+                    builder.exclude(entity_type)
+
+            self.register_intent(builder.build())
+            # OVOS-CONTEXT-1 §7 — map the un-namespaced vocabulary names to the
+            # namespaced adapt entity_types so a context entry keyed by the bare
+            # name (e.g. ``person``) injects a candidate for this intent's keyword.
+            keyword_types = {}
+            for descriptor in list(required) + list(optional):
                 n = descriptor.get("name")
                 if n:
                     keyword_types[n] = self._spec_entity_type(skill_id, n)
-        self._intent_keywords[label] = {"skill_id": skill_id,
-                                        "keywords": keyword_types}
-        # OVOS-CONTEXT-1 §6 — the register payload MAY declare context gates.
-        self._store_context_gate(
-            label,
-            data.get("requires_context"), data.get("excludes_context"))
+            for group in one_of:
+                for descriptor in group:
+                    n = descriptor.get("name")
+                    if n:
+                        keyword_types[n] = self._spec_entity_type(skill_id, n)
+            self._intent_keywords[label] = {"skill_id": skill_id,
+                                            "keywords": keyword_types}
+            # OVOS-CONTEXT-1 §6 — the register payload MAY declare context gates.
+            self._store_context_gate(
+                label,
+                data.get("requires_context"), data.get("excludes_context"))
 
     def handle_spec_register_entity(self, message):
         """Consume ``ovos.entity.register`` (INTENT-4 §7).
@@ -1015,35 +1069,40 @@ class AdaptPipeline(ConfidenceMatcherPipeline):
             return
         self.detach_skill(skill_id)
 
+    @_invalidates_match_cache
     def handle_spec_disable_intent(self, message):
         """Consume ``ovos.intent.disable`` (INTENT-4 §8.5).
 
-        Adds the intent to the session blacklist so it is excluded from match
-        candidacy without losing its registration.
+        Excludes the intent from match candidacy without losing its
+        registration. ``_disabled_labels`` states which sessions this reaches.
         """
         data = message.data
         skill_id = _spec_skill_id(message, "handle_spec_disable_intent")
         intent_name = data.get("intent_name")
         if not skill_id or not intent_name:
             return
-        intent_type = self._spec_intent_name(skill_id, intent_name)
-        sess = SessionManager.get(message)
-        if sess.blacklisted_intents is None:
-            sess.blacklisted_intents = []
-        if intent_type not in sess.blacklisted_intents:
-            sess.blacklisted_intents.append(intent_type)
+        label = self._spec_intent_name(skill_id, intent_name)
+        session_id = SessionManager.get(message).session_id
+        with self.lock:
+            # §8.5: a disable of an intent that is not registered is a no-op
+            if label in self._intent_keywords or label in self._pending_labels:
+                self._disabled_intents.add((session_id, label))
 
+    @_invalidates_match_cache
     def handle_spec_enable_intent(self, message):
-        """Consume ``ovos.intent.enable`` (INTENT-4 §8.5)."""
+        """Consume ``ovos.intent.enable`` (INTENT-4 §8.5).
+
+        Re-arms what a disable under the same session suppressed.
+        """
         data = message.data
         skill_id = _spec_skill_id(message, "handle_spec_enable_intent")
         intent_name = data.get("intent_name")
         if not skill_id or not intent_name:
             return
-        intent_type = self._spec_intent_name(skill_id, intent_name)
-        sess = SessionManager.get(message)
-        if intent_type in (sess.blacklisted_intents or []):
-            sess.blacklisted_intents.remove(intent_type)
+        label = self._spec_intent_name(skill_id, intent_name)
+        session_id = SessionManager.get(message).session_id
+        with self.lock:
+            self._disabled_intents.discard((session_id, label))
 
 
 def _domain_from_intent_name(intent_name: str) -> str:
@@ -1111,6 +1170,10 @@ class DomainAdaptPipeline(AdaptPipeline):
         self._context_gates: Dict[str, Dict] = {}
         # OVOS-CONTEXT-1 §7 injection index (see AdaptPipeline.__init__).
         self._intent_keywords: Dict[str, Dict] = {}
+        # OVOS-INTENT-4 §8.5 disabled intents (see AdaptPipeline.__init__).
+        self._disabled_intents: Set[Tuple[str, str]] = set()
+        # labels of the registrations that run at this moment (see _registering)
+        self._pending_labels: List[str] = []
 
         for topic, handler in self._bus_handlers():
             self.bus.on(topic, handler)
@@ -1151,7 +1214,8 @@ class DomainAdaptPipeline(AdaptPipeline):
         for sub in sub_engines:
             for it in sub.determine_intent(
                     utterance=utt, num_results=1, include_tags=True,
-                    context_manager=self._context_manager(sess)):
+                    context_manager=self._context_manager(sess),
+                    excluded_intents=self._disabled_labels(sess)):
                 if self._context_gate_ok(it, sess):
                     candidates.append(it)
         return candidates
@@ -1280,6 +1344,7 @@ class DomainAdaptPipeline(AdaptPipeline):
                 for prefix in [p for p, d in idx.items() if d == skill_id]:
                     idx.pop(prefix, None)
         self._forget_intent_keywords(skill_id)
+        self._forget_disabled(lambda label: label.startswith(f"{skill_id}:"))
 
     @_invalidates_match_cache
     def detach_intent(self, intent_name):
@@ -1293,6 +1358,7 @@ class DomainAdaptPipeline(AdaptPipeline):
                     sub.intent_parsers = [p for p in sub.intent_parsers
                                           if p.name != intent_name]
         self._intent_keywords.pop(intent_name, None)
+        self._forget_disabled(lambda label: label == intent_name)
 
     @_invalidates_match_cache
     def shutdown(self):
@@ -1330,5 +1396,6 @@ class HierarchicalAdaptPipeline(DomainAdaptPipeline):
         with self.lock:
             candidates = list(engine.determine_intent(
                 utterance=utt, num_results=1, include_tags=True,
-                context_manager=self._context_manager(sess)))
+                context_manager=self._context_manager(sess),
+                excluded_intents=self._disabled_labels(sess)))
         return [it for it in candidates if self._context_gate_ok(it, sess)]

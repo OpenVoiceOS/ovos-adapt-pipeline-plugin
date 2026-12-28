@@ -24,8 +24,6 @@ from unittest import TestCase, mock
 from ovos_bus_client.message import Message
 from ovos_spec_tools import SpecMessage
 
-from ovos_bus_client.session import SessionManager
-
 from ovos_adapt.opm import AdaptPipeline, LOG
 
 
@@ -211,24 +209,22 @@ class TestEnableDisableAreExemptFromContextIdentity(TestCase):
 
     def setUp(self):
         self.pipeline = AdaptPipeline(mock.Mock())
-        SessionManager.default_session.blacklisted_intents = []
-
-    def tearDown(self):
-        SessionManager.default_session.blacklisted_intents = []
 
     def test_cross_skill_disable_and_enable(self):
-        target = "music.skill:play_music"
+        self.pipeline.handle_spec_register_keyword(Message(
+            SpecMessage.INTENT_REGISTER_KEYWORD,
+            {"skill_id": "music.skill", "intent_name": "play_music",
+             "lang": "en-US", "optional": [], "one_of": [], "excluded": [],
+             "required": [{"name": "Play", "samples": ["play music"]}]},
+            {"skill_id": "music.skill"}))
+        self.assertIsNotNone(_match(self.pipeline, "play music"))
 
-        disable = Message(SpecMessage.INTENT_DISABLE,
-                          {"skill_id": "music.skill", "intent_name": "play_music"},
-                          {"skill_id": "controller.skill"})
-        self.pipeline.handle_spec_disable_intent(disable)
-        sess = SessionManager.get(disable)
-        self.assertIn(target, sess.blacklisted_intents or [])
+        identity = {"skill_id": "music.skill", "intent_name": "play_music"}
+        source = {"skill_id": "controller.skill"}
+        self.pipeline.handle_spec_disable_intent(
+            Message(SpecMessage.INTENT_DISABLE, identity, source))
+        self.assertIsNone(_match(self.pipeline, "play music"))
 
-        enable = Message(SpecMessage.INTENT_ENABLE,
-                         {"skill_id": "music.skill", "intent_name": "play_music"},
-                         {"skill_id": "controller.skill"})
-        self.pipeline.handle_spec_enable_intent(enable)
-        sess = SessionManager.get(enable)
-        self.assertNotIn(target, sess.blacklisted_intents or [])
+        self.pipeline.handle_spec_enable_intent(
+            Message(SpecMessage.INTENT_ENABLE, identity, source))
+        self.assertIsNotNone(_match(self.pipeline, "play music"))
